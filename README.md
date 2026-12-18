@@ -84,3 +84,8 @@ pip install -r requirements.txt
 Vorprüfung, ersetzt keinen bauordnungsrechtlichen Nachweis.
 Geodaten: © Geobasis NRW (dl-de/zero-2-0); ©GeoBasis-DE / LVermGeoRP (dl-de/by-2-0);
 Adresssuche © OpenStreetMap-Mitwirkende (ODbL).
+
+## Lizenz
+
+Der Programmcode steht unter der [MIT-Lizenz](LICENSE). Die Geodaten gehören nicht dazu: Sie werden
+beim Nutzer direkt von den Diensten der Länder abgerufen und unterliegen deren Lizenzen (siehe oben).
