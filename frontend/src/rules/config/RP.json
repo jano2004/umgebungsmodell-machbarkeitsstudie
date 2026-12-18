@@ -1,0 +1,29 @@
+{
+  "land": "RP",
+  "name": "Rheinland-Pfalz",
+  "paragraf": "§ 8 LBauO",
+  "stand": "Startwerte aus dem Auftrag, nicht mit der Fassung vom 01.11.2025 / 01.01.2026 abgeglichen",
+  "quelle": "",
+  "abgeglichen": false,
+  "abgleich_hinweis": "Nicht abgeglichen. Ergebnisse gelten als „nicht geprüft“.",
+  "mindesttiefe": 3.0,
+  "faktor": {
+    "regel": { "f": 0.4, "absatz": "" },
+    "gewerbe_industrie": { "f": 0.25, "absatz": "" },
+    "kerngebiet": { "f": null, "absatz": "", "text": "Einzelfall, nur Hinweis" },
+    "urbanes_gebiet": { "f": null, "absatz": "", "text": "nicht hinterlegt" }
+  },
+  "oeffentlich_kern_urban": null,
+  "sonderfall_wohngebaeude": { "aktiv": false },
+  "dach": {
+    "voll_ab_grad": 70, "drittel_ab_grad": 45, "giebel_anteil": 0.3333333333,
+    "giebel_dreieck_ausser_betracht": { "breite": 8.0, "hoehe": 4.0 }, "absatz": ""
+  },
+  "grenzbebauung": {
+    "max_mittlere_wandhoehe": 3.2, "max_laenge_je_grenze": 12.0, "max_laenge_gesamt": 18.0, "absatz": "",
+    "typen": ["garage", "carport", "nebenanlage"]
+  },
+  "ueberdeckung_winkel_grad": 75,
+  "oeffentliche_flaechen_bis_mitte": true,
+  "hinweise": []
+}

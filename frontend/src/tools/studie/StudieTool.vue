@@ -1,0 +1,565 @@
+<script setup lang="ts">
+// Machbarkeitsstudie: Baukörper in 3D setzen, Abstandsflächen und Maß der
+// Nutzung live prüfen. Links 3D, Mitte Schnitt (Etappe 6), rechts Eigenschaften.
+import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, reactive, ref, shallowRef, watch } from 'vue'
+import ProjectHeader from '../../components/ProjectHeader.vue'
+import NumField from '../../components/NumField.vue'
+import StudyView, { type DrawMode, type StudyLayers } from './StudyView.vue'
+import SectionView from './SectionView.vue'
+import { at, sectionFrame, type SectionMode } from './section'
+import { useProjectStore } from '../../stores/project'
+import { useUmgebungStore } from '../../stores/umgebung'
+import { useStudieStore } from '../../stores/studie'
+import { api } from '../../api/client'
+import { datum, LAND, m, m2, nhn, num } from '../../format'
+import NW from '../../rules/config/NW.json'
+import RP from '../../rules/config/RP.json'
+import { type Baurecht, type Body, type BodyType, evaluate, type RuleConfig, wallHeightFromStoreys } from '../../rules/engine'
+import type { P } from '../../rules/geometry'
+import { buildSite, type Geschoss, newBody, parcelCenter, terrainSampler, terrainUnder, TYP_LABEL } from './site'
+
+const CONFIGS: Record<string, RuleConfig> = { NW: NW as unknown as RuleConfig, RP: RP as unknown as RuleConfig }
+
+const ps = useProjectStore()
+const us = useUmgebungStore()
+const st = useStudieStore()
+const view = ref<InstanceType<typeof StudyView>>()
+const tab = ref<'entwurf' | 'baurecht' | 'daten'>('entwurf')
+const rightW = ref(Number(localStorage.getItem('umg.studie.breite')) || 430)
+const rightOpen = ref(true)
+const schnittOpen = ref(localStorage.getItem('umg.studie.schnitt') !== '0')
+const schnittW = ref(Number(localStorage.getItem('umg.studie.schnittbreite')) || 440)
+const schnittMode = ref<SectionMode>((localStorage.getItem('umg.studie.schnittart') as SectionMode) || 'quer')
+const layers = reactive<StudyLayers>({ af: true, nachbarn: true, flurstuecke: true, hoehenlinien: false, luftbild: false, schatten: false,
+  ...JSON.parse(localStorage.getItem('umg.studie.ebenen') ?? '{}') })
+const luftbildFehler = ref(false)
+const popupTarget = shallowRef<HTMLElement | null>(null)
+let popupWin: Window | null = null
+watch(schnittOpen, v => localStorage.setItem('umg.studie.schnitt', v ? '1' : '0'))
+watch(schnittMode, v => localStorage.setItem('umg.studie.schnittart', v))
+watch(layers, v => localStorage.setItem('umg.studie.ebenen', JSON.stringify(v)), { deep: true })
+const LAYER_LABEL: Record<keyof StudyLayers, string> = { af: 'Abstandsflächen', nachbarn: 'Nachbarn', flurstuecke: 'Flurstücke',
+  hoehenlinien: 'Höhenlinien', luftbild: 'Luftbild', schatten: 'Schatten' }
+const confirmDel = ref(false)
+const showAll = ref(false)
+const gs = ref<Geschoss>({ eg: 2.75, og: 2.75, lichte: 2.5 })
+const newTyp = ref<BodyType>('haupt')
+
+const project = computed(() => ps.active)
+const scene = computed(() => us.scene)
+const cfg = computed(() => project.value ? CONFIGS[project.value.bundesland] ?? null : null)
+const ownInScene = computed(() => !!scene.value?.flurstuecke.some(f => f.eigen))
+const terrain = computed(() => scene.value ? terrainSampler(scene.value) : null)
+const site = computed(() => scene.value && project.value && terrain.value ? buildSite(scene.value, project.value, terrain.value) : null)
+const result = computed(() => site.value && cfg.value ? evaluate(st.data.koerper, site.value, st.data.baurecht, cfg.value) : null)
+const sel = computed(() => st.selectedBody)
+const sectionLine = computed(() => {
+  if (!scene.value || !(schnittOpen.value || popupTarget.value)) return null
+  const f = sectionFrame(schnittMode.value, sel.value ?? st.data.koerper[0] ?? null, parcelCenter(scene.value))
+  return [at(f, -25), at(f, 25)] as [P, P]
+})
+const luftbildUrl = computed(() => ps.activeId && scene.value ? `/api/projects/${ps.activeId}/luftbild.jpg?t=${encodeURIComponent(scene.value.erstellt)}` : null)
+const selMetrics = computed(() => result.value?.bodies.find(b => b.id === st.selected) ?? null)
+const selWalls = computed(() => result.value?.walls.filter(w => w.body === st.selected) ?? [])
+const verstoesse = computed(() => result.value?.findings.filter(f => f.status === 'verstoss') ?? [])
+const ungeprueft = computed(() => result.value?.findings.filter(f => f.status === 'nicht_geprueft') ?? [])
+const variantName = computed(() => st.active?.name ?? '')
+
+async function init() {
+  if (!ps.activeId) return
+  await us.loadScene(ps.activeId)
+  await st.load(ps.activeId)
+  try {
+    const s = await api.get<{ werte: Record<string, number> }>('/api/settings')
+    gs.value = { eg: s.werte.geschosshoehe_eg, og: s.werte.geschosshoehe_og, lichte: s.werte.lichte_hoehe_eg }
+  } catch { /* Standardwerte */ }
+  ensureStart()
+}
+/** Neue, leere Variante: ein Hauptgebäude in der Grundstücksmitte als Startpunkt */
+function ensureStart() {
+  if (st.initialized || !scene.value || !terrain.value || st.data.koerper.length) return
+  const b = newBody('haupt', parcelCenter(scene.value), [], gs.value, terrain.value)
+  st.data.koerper.push(b); st.selected = b.id; st.initialized = true
+  st.schedule()
+}
+onMounted(init)
+onActivated(() => { init(); window.addEventListener('keydown', onKey) })
+onDeactivated(() => { window.removeEventListener('keydown', onKey); st.flush() })
+onBeforeUnmount(() => { window.removeEventListener('keydown', onKey); popupWin?.close() })
+watch(() => ps.activeId, init)
+watch(() => st.activeId, ensureStart)
+
+function onKey(e: KeyboardEvent) {
+  const inField = (e.target as HTMLElement)?.closest?.('input, select, textarea')
+  const mod = e.metaKey || e.ctrlKey
+  if (mod && e.key.toLowerCase() === 'z' && !inField) { e.preventDefault(); e.shiftKey ? st.redo() : st.undo() }
+  else if (mod && e.key.toLowerCase() === 'y' && !inField) { e.preventDefault(); st.redo() }
+  else if (e.key === 'Escape' && drawMode.value) cancelDraw()
+  else if (e.key === 'Enter' && drawMode.value && !inField) finishDraw()
+  else if ((e.key === 'Delete' || e.key === 'Backspace') && !inField && sel.value) removeBody()
+}
+
+// ------------------------------------------------------------------ Baukörper
+
+function setB<K extends keyof Body>(key: K, v: Body[K]) {
+  const id = st.selected
+  st.change(d => { const b = d.koerper.find(x => x.id === id); if (b) b[key] = v })
+}
+function setDach<K extends keyof Body['dach']>(key: K, v: Body['dach'][K]) {
+  const id = st.selected
+  st.change(d => { const b = d.koerper.find(x => x.id === id); if (b) b.dach[key] = v })
+}
+function setGeschosse(n: number | null) {
+  if (n === null) return
+  const id = st.selected
+  st.change(d => {
+    const b = d.koerper.find(x => x.id === id); if (!b) return
+    b.geschosse = n
+    while (b.geschosshoehen.length < n) b.geschosshoehen.push(gs.value.og)
+  })
+}
+function setGH(i: number, v: number | null) {
+  if (v === null) return
+  const id = st.selected
+  st.change(d => { const b = d.koerper.find(x => x.id === id); if (b) b.geschosshoehen[i] = v })
+}
+function toggleWandAusGeschossen(on: boolean) {
+  if (!sel.value) return
+  setB('wandhoehe', on ? null : Math.round(wallHeightFromStoreys(sel.value) * 100) / 100)
+}
+function nullAufGelaende() {
+  if (!sel.value || !terrain.value) return
+  const t = terrainUnder(sel.value, terrain.value)
+  if (t) setB('nullhoehe', Math.ceil(t.max * 100) / 100)
+}
+function addBody() {
+  if (!scene.value || !terrain.value) return
+  const s = sel.value
+  const at: P = s ? [s.x + s.laenge / 2 + 6, s.y] : parcelCenter(scene.value)
+  const b = newBody(newTyp.value, at, st.data.koerper, gs.value, terrain.value)
+  st.change(d => { d.koerper.push(b) })
+  st.selected = b.id
+}
+function duplicateBody() {
+  const s = sel.value; if (!s) return
+  const b: Body = { ...JSON.parse(JSON.stringify(s)), id: Math.random().toString(36).slice(2, 9), name: `${s.name} (Kopie)`, x: s.x + 3, y: s.y - 3 }
+  st.change(d => { d.koerper.push(b) })
+  st.selected = b.id
+}
+function removeBody() {
+  const id = st.selected; if (!id) return
+  st.change(d => { d.koerper = d.koerper.filter(b => b.id !== id) })
+  st.selected = st.data.koerper[0]?.id ?? null
+}
+function onDrag(id: string, patch: Partial<Body>) {
+  const b = st.data.koerper.find(x => x.id === id)
+  if (b) Object.assign(b, patch)
+}
+
+// ------------------------------------------------------------------ Baurecht
+
+function setR<K extends keyof Baurecht>(key: K, v: Baurecht[K]) { st.change(d => { d.baurecht[key] = v }) }
+const drawMode = ref<DrawMode>(null)
+const drawPts = ref<P[]>([])
+const DRAW_LABEL: Record<Exclude<DrawMode, null>, string> = { baugrenzen: 'Baugrenze', baulinien: 'Baulinie', sperrflaechen: 'Sperrfläche' }
+function startDraw(m: Exclude<DrawMode, null>) { drawMode.value = m; drawPts.value = [] }
+function cancelDraw() { drawMode.value = null; drawPts.value = [] }
+function addPoint(p: P) {
+  const last = drawPts.value[drawPts.value.length - 1]
+  if (last && Math.hypot(last[0] - p[0], last[1] - p[1]) < 0.3) return
+  drawPts.value = [...drawPts.value, p]
+}
+function finishDraw() {
+  const m = drawMode.value; if (!m) return
+  const pts = drawPts.value
+  const need = m === 'baulinien' ? 2 : 3
+  if (pts.length >= need) st.change(d => { (d.baurecht[m] as P[][]).push(pts.map(p => [p[0], p[1]] as P)) })
+  cancelDraw()
+}
+function removeShape(m: Exclude<DrawMode, null>, i: number) { st.change(d => { d.baurecht[m].splice(i, 1) }) }
+
+// ------------------------------------------------------------------ Layout
+
+function popout() {
+  const w = window.open('', 'umg-schnitt', 'width=1000,height=640')
+  if (!w) return
+  w.document.title = `Schnitt – ${project.value?.bezeichnung ?? ''}`
+  w.document.head.innerHTML = ''
+  document.querySelectorAll('style, link[rel="stylesheet"]').forEach(n => {
+    const c = n.cloneNode(true) as HTMLElement
+    if (n instanceof HTMLLinkElement) (c as HTMLLinkElement).href = n.href
+    w.document.head.appendChild(c)
+  })
+  w.document.body.innerHTML = ''
+  w.document.body.style.margin = '0'
+  const div = w.document.createElement('div'); div.style.height = '100vh'
+  w.document.body.appendChild(div)
+  popupWin = w; popupTarget.value = div
+  const back = () => { popupTarget.value = null; popupWin = null }
+  w.addEventListener('pagehide', back)
+}
+function startResizeSchnitt(e: MouseEvent) {
+  const x0 = e.clientX, w0 = schnittW.value
+  const mv = (ev: MouseEvent) => { schnittW.value = Math.min(1000, Math.max(260, w0 - (ev.clientX - x0))) }
+  const up = () => { window.removeEventListener('mousemove', mv); window.removeEventListener('mouseup', up); localStorage.setItem('umg.studie.schnittbreite', String(schnittW.value)) }
+  window.addEventListener('mousemove', mv); window.addEventListener('mouseup', up)
+}
+
+function startResize(e: MouseEvent) {
+  const x0 = e.clientX, w0 = rightW.value
+  const mv = (ev: MouseEvent) => { rightW.value = Math.min(760, Math.max(330, w0 - (ev.clientX - x0))) }
+  const up = () => { window.removeEventListener('mousemove', mv); window.removeEventListener('mouseup', up); localStorage.setItem('umg.studie.breite', String(rightW.value)) }
+  window.addEventListener('mousemove', mv); window.addEventListener('mouseup', up)
+}
+const SAVE_TEXT = { gespeichert: 'Gespeichert', ungespeichert: 'Nicht gespeichert …', speichert: 'Speichert …', fehler: 'Speichern fehlgeschlagen' }
+const ROLE_STATUS = { ok: 'eingehalten', verstoss: 'Verstoß', nicht_geprueft: 'nicht geprüft' }
+const GEBIET: [Baurecht['gebietstyp'], string][] = [['regel', 'Allgemein (Wohn-, Misch-, Dorfgebiet u. a.)'], ['gewerbe_industrie', 'Gewerbe- oder Industriegebiet'],
+  ['kerngebiet', 'Kerngebiet'], ['urbanes_gebiet', 'Urbanes Gebiet']]
+const geschossName = (i: number) => i === 0 ? 'EG' : `${i}. OG`
+</script>
+
+<template>
+  <div class="tool">
+    <ProjectHeader title="Machbarkeitsstudie" />
+    <template v-if="project">
+      <div class="bar">
+        <div class="variants">
+          <button v-for="v in st.variants" :key="v.id" :class="{ on: v.id === st.activeId }" @click="st.switchTo(v.id)">Variante {{ v.name }}</button>
+        </div>
+        <button title="Kopie der aktuellen Variante" @click="st.addVariant()">Neue Variante</button>
+        <template v-if="st.variants.length > 1">
+          <button v-if="!confirmDel" @click="confirmDel = true">Variante löschen</button>
+          <span v-else class="confirm">Variante {{ variantName }} löschen?
+            <button @click="st.removeVariant(); confirmDel = false">Ja, löschen</button>
+            <button @click="confirmDel = false">Abbrechen</button></span>
+        </template>
+        <span class="sep" />
+        <button :disabled="!st.canUndo" title="Rückgängig (Strg/⌘ + Z)" @click="st.undo()">Rückgängig</button>
+        <button :disabled="!st.canRedo" title="Wiederholen (Strg/⌘ + Umschalt + Z)" @click="st.redo()">Wiederholen</button>
+        <span class="save" :class="st.saveState">{{ SAVE_TEXT[st.saveState] }}</span>
+        <span class="grow" />
+        <button @click="view?.top()">Draufsicht</button>
+        <button @click="view?.fit()">Einpassen</button>
+        <button :class="{ on: schnittOpen }" @click="schnittOpen = !schnittOpen">Schnitt</button>
+        <button :class="{ on: rightOpen }" @click="rightOpen = !rightOpen">Eigenschaften</button>
+      </div>
+
+      <div class="main" :style="{ gridTemplateColumns: `1fr${schnittOpen && !popupTarget ? ` 5px ${schnittW}px` : ''}${rightOpen ? ` 5px ${rightW}px` : ''}` }">
+        <div class="viewarea">
+          <div v-if="scene && terrain && ownInScene" class="layerbar">
+            <label v-for="(l, k) in LAYER_LABEL" :key="k" class="check"><input v-model="layers[k]" type="checkbox" />{{ l }}{{ k === 'luftbild' && luftbildFehler ? ' (nicht verfügbar)' : '' }}{{ k === 'schatten' ? ' (schematisch)' : '' }}</label>
+          </div>
+          <StudyView v-if="scene && terrain && ownInScene" ref="view" class="v3d" :scene="scene" :hidden="us.hidden" :terrain="terrain"
+                     :layers="layers" :section-line="sectionLine" :luftbild-url="luftbildUrl" @luftbild="ok => (luftbildFehler = !ok)"
+                     :bodies="st.data.koerper" :selected="st.selected" :result="result" :baurecht="st.data.baurecht"
+                     :draw-mode="drawMode" :draw-pts="drawPts"
+                     @select="id => (st.selected = id)" @dragstart="st.beginDrag()" @drag="onDrag" @dragend="st.endDrag()"
+                     @point="addPoint" @finish="finishDraw" />
+          <div v-else-if="scene" class="empty">
+            <p>Das Grundstück liegt nicht im abgerufenen Bereich des Umgebungsmodells.</p>
+            <p class="muted">Im Umgebungsmodell „Bereich um das Grundstück“ wählen und die Geodaten neu abrufen.</p>
+            <RouterLink to="/umgebungsmodell"><button class="primary">Zum Umgebungsmodell</button></RouterLink>
+          </div>
+          <div v-else class="empty">
+            <p>Für die Studie werden die Geodaten des Grundstücks gebraucht.</p>
+            <RouterLink to="/umgebungsmodell"><button class="primary">Zum Umgebungsmodell</button></RouterLink>
+          </div>
+          <div v-if="drawMode" class="drawhint">
+            {{ DRAW_LABEL[drawMode] }} zeichnen: auf das Gelände klicken. Doppelklick oder Enter schließt ab, Esc bricht ab.
+            <button @click="finishDraw">Fertig</button><button @click="cancelDraw">Abbrechen</button>
+          </div>
+          <div v-else-if="scene && ownInScene" class="help">Körper ziehen: verschieben (Umschalt: entlang der Achse) · schwarze Würfel: Länge/Breite ·
+            Kugel: drehen · Kegel: Wandhöhe · grüner Würfel: ±0,00</div>
+          <div v-if="scene && ownInScene" class="legend">
+            <span class="sw af" />Abstandsfläche <span class="sw v" />Verstoß <span class="sw p" />nicht geprüft
+            <span class="sw line" />Grundstück <span class="sw bg" />Baugrenze
+          </div>
+        </div>
+
+        <div v-show="schnittOpen && !popupTarget" class="splitter" @mousedown.prevent="startResizeSchnitt" />
+        <div v-show="schnittOpen && !popupTarget" class="schnitt">
+          <Teleport :to="popupTarget ?? 'body'" :disabled="!popupTarget">
+            <SectionView v-if="(schnittOpen || popupTarget) && scene && terrain && ownInScene" :key="popupTarget ? 'fenster' : 'spalte'"
+                         v-model:mode="schnittMode" :scene="scene" :terrain="terrain" :hidden="us.hidden" :bodies="st.data.koerper"
+                         :selected="st.selected" :result="result" :popout="!!popupTarget"
+                         @select="id => (st.selected = id)" @dragstart="st.beginDrag()" @drag="onDrag" @dragend="st.endDrag()" @popout="popout" />
+          </Teleport>
+          <p v-if="!(scene && terrain && ownInScene)" class="muted pad">Kein Schnitt ohne Geodaten des Grundstücks.</p>
+        </div>
+
+        <div v-show="rightOpen" class="splitter" @mousedown.prevent="startResize" />
+        <aside v-show="rightOpen" class="props">
+          <!-- Gesamtergebnis -->
+          <div v-if="result" class="result" :class="{ bad: verstoesse.length }">
+            <strong v-if="!verstoesse.length">Kein Verstoß in Variante {{ variantName }}</strong>
+            <strong v-else>{{ verstoesse.length }} {{ verstoesse.length === 1 ? 'Verstoß' : 'Verstöße' }} in Variante {{ variantName }}</strong>
+            <ul v-if="verstoesse.length" class="findings">
+              <li v-for="(f, i) in verstoesse" :key="i" class="v">{{ f.text }}</li>
+            </ul>
+            <button class="link" @click="showAll = !showAll">{{ ungeprueft.length }} Punkte nicht geprüft {{ showAll ? '▴' : '▾' }}</button>
+            <ul v-if="showAll" class="findings">
+              <li v-for="(f, i) in ungeprueft" :key="i" class="p">{{ f.text }}</li>
+            </ul>
+          </div>
+          <div v-else-if="scene && !cfg" class="result"><strong>Für {{ project.bundesland }} sind keine Prüfregeln hinterlegt: nicht geprüft.</strong></div>
+
+          <div class="tabs">
+            <button :class="{ on: tab === 'entwurf' }" @click="tab = 'entwurf'">Entwurf</button>
+            <button :class="{ on: tab === 'baurecht' }" @click="tab = 'baurecht'">Baurecht</button>
+            <button :class="{ on: tab === 'daten' }" @click="tab = 'daten'">Daten</button>
+          </div>
+
+          <!-- ===================== Entwurf ===================== -->
+          <div v-if="tab === 'entwurf'" class="tabbody">
+            <section>
+              <h2>Baukörper</h2>
+              <table class="grid">
+                <thead><tr><th>Name</th><th>Art</th><th class="num">Grundfläche</th><th class="num">Wandhöhe</th></tr></thead>
+                <tbody>
+                  <tr v-for="b in st.data.koerper" :key="b.id" :class="{ active: b.id === st.selected }" @click="st.selected = b.id">
+                    <td>{{ b.name }}</td><td>{{ TYP_LABEL[b.typ] }}</td>
+                    <td class="num">{{ m2(result?.bodies.find(x => x.id === b.id)?.grundflaeche, 1) }}</td>
+                    <td class="num">{{ m(result?.bodies.find(x => x.id === b.id)?.wandhoehe) }}</td>
+                  </tr>
+                </tbody>
+              </table>
+              <div class="row actions">
+                <select v-model="newTyp"><option v-for="(l, k) in TYP_LABEL" :key="k" :value="k">{{ l }}</option></select>
+                <button :disabled="!scene" @click="addBody">Hinzufügen</button>
+                <button :disabled="!sel" @click="duplicateBody">Duplizieren</button>
+                <button :disabled="!sel" @click="removeBody">Entfernen</button>
+              </div>
+            </section>
+
+            <section v-if="sel && selMetrics">
+              <h2>{{ sel.name }}</h2>
+              <div class="form">
+                <label class="field">Name<input :value="sel.name" @change="setB('name', ($event.target as HTMLInputElement).value)" /></label>
+                <label class="field">Art
+                  <select :value="sel.typ" @change="setB('typ', ($event.target as HTMLSelectElement).value as BodyType)">
+                    <option v-for="(l, k) in TYP_LABEL" :key="k" :value="k">{{ l }}</option>
+                  </select></label>
+                <label class="field">Länge<NumField :model-value="sel.laenge" unit="m" :min="1" @update:model-value="v => setB('laenge', v!)" /></label>
+                <label class="field">Breite<NumField :model-value="sel.breite" unit="m" :min="1" @update:model-value="v => setB('breite', v!)" /></label>
+                <label class="field">Drehung<NumField :model-value="sel.drehung" unit="°" :digits="1" @update:model-value="v => setB('drehung', ((v! % 360) + 360) % 360)" /></label>
+                <label class="field">Lage Ost / Nord
+                  <span class="row"><NumField :model-value="sel.x" @update:model-value="v => setB('x', v!)" /><NumField :model-value="sel.y" @update:model-value="v => setB('y', v!)" /></span></label>
+              </div>
+
+              <h3>Geschosse und Höhen</h3>
+              <div class="form">
+                <label v-if="sel.typ === 'haupt'" class="field">Vollgeschosse<NumField :model-value="sel.geschosse" :digits="0" :min="1" :max="12" @update:model-value="setGeschosse" /></label>
+                <label class="field check"><input type="checkbox" :checked="sel.wandhoehe === null" @change="toggleWandAusGeschossen(($event.target as HTMLInputElement).checked)" />Wandhöhe aus Geschossen</label>
+                <template v-if="sel.wandhoehe === null">
+                  <label v-for="i in (sel.typ === 'haupt' ? sel.geschosse : 1)" :key="i" class="field">Geschosshöhe {{ geschossName(i - 1) }} (Rohbau)
+                    <NumField :model-value="sel.geschosshoehen[i - 1]" unit="m" :min="1" @update:model-value="v => setGH(i - 1, v)" /></label>
+                </template>
+                <label v-else class="field">Wandhöhe über ±0,00<NumField :model-value="sel.wandhoehe" unit="m" :min="1" @update:model-value="v => setB('wandhoehe', v)" /></label>
+                <label class="field">Lichte Höhe EG<NumField :model-value="sel.lichte_eg" unit="m" @update:model-value="v => setB('lichte_eg', v!)" /></label>
+                <label class="field">Lichte Höhe OG<NumField :model-value="sel.lichte_og" unit="m" @update:model-value="v => setB('lichte_og', v!)" /></label>
+              </div>
+
+              <h3>Dach</h3>
+              <div class="form">
+                <label class="field">Form
+                  <select :value="sel.dach.form" @change="setDach('form', ($event.target as HTMLSelectElement).value as Body['dach']['form'])">
+                    <option value="flach">Flachdach</option><option value="sattel">Satteldach</option>
+                    <option value="walm">Walmdach</option><option value="pult">Pultdach</option>
+                  </select></label>
+                <label v-if="sel.dach.form !== 'flach'" class="field">Neigung<NumField :model-value="sel.dach.neigung" unit="°" :digits="1" :min="0" :max="80" @update:model-value="v => setDach('neigung', v!)" /></label>
+                <label v-if="sel.dach.form !== 'flach'" class="field">First
+                  <select :value="sel.dach.first" @change="setDach('first', ($event.target as HTMLSelectElement).value as 'laengs' | 'quer')">
+                    <option value="laengs">parallel zur Länge</option><option value="quer">parallel zur Breite</option>
+                  </select></label>
+              </div>
+
+              <h3>Höhenlage</h3>
+              <div class="form">
+                <label class="field">±0,00<NumField :model-value="sel.nullhoehe" unit="m ü. NHN" @update:model-value="v => setB('nullhoehe', v!)" /></label>
+                <div class="field"><span>&nbsp;</span><button @click="nullAufGelaende">±0,00 auf Gelände setzen</button></div>
+              </div>
+              <table class="kv">
+                <tr><td>Gelände unter dem Baukörper</td><td>{{ num(selMetrics.gelaende_min) }} bis {{ nhn(selMetrics.gelaende_max) }}</td></tr>
+                <tr><td>Sockel (±0,00 über tiefstem Gelände)</td><td>{{ m(selMetrics.sockel) }}</td></tr>
+                <tr><td>Wandhöhe</td><td>{{ m(selMetrics.wandhoehe) }}<span v-if="sel.wandhoehe !== null" class="muted"> (aus Geschossen {{ m(selMetrics.wandhoehe_aus_geschossen) }})</span></td></tr>
+                <tr><td>Oberkante Wand</td><td>{{ nhn(selMetrics.oberkante_wand) }}</td></tr>
+                <tr v-if="sel.dach.form !== 'flach'"><td>First</td><td>{{ nhn(selMetrics.first) }}</td></tr>
+                <tr><td>Grundfläche</td><td>{{ m2(selMetrics.grundflaeche, 2) }}</td></tr>
+                <tr v-if="sel.typ === 'haupt'"><td>Geschossfläche (Vollgeschosse)</td><td>{{ m2(selMetrics.geschossflaeche, 2) }}</td></tr>
+                <tr><td>Brutto-Rauminhalt</td><td>{{ num(selMetrics.bri, 1) }} m³</td></tr>
+              </table>
+            </section>
+
+            <section v-if="sel && selWalls.length">
+              <h2>Abstandsflächen {{ sel.name }}</h2>
+              <table class="grid af">
+                <thead><tr><th>Wand</th><th class="num">Länge</th><th class="num">H</th><th class="num">Tiefe</th><th class="num">vorhanden</th><th>Ergebnis</th></tr></thead>
+                <tbody>
+                  <tr v-for="w in selWalls" :key="w.wall" :class="'s-' + w.status" :title="w.rechenweg.join('\n')">
+                    <td>{{ w.richtung }}</td><td class="num">{{ num(w.laenge) }}</td>
+                    <td class="num">{{ w.privilegiert ? '–' : num(w.h) }}</td>
+                    <td class="num">{{ w.privilegiert ? '–' : num(w.noetig) }}</td>
+                    <td class="num">{{ w.vorhanden === null ? '–' : num(w.vorhanden) }}</td>
+                    <td :class="w.status">{{ w.privilegiert && w.status === 'ok' ? 'Grenzbebauung' : ROLE_STATUS[w.status] }}</td>
+                  </tr>
+                </tbody>
+              </table>
+              <p class="muted small">Rechenweg: Maus über eine Zeile halten. Längen in m.</p>
+            </section>
+
+            <section v-if="result">
+              <h2>Maß der Nutzung</h2>
+              <table class="kv">
+                <tr><td>Grundstücksfläche{{ project.data.grundstueck.flaeche_amtlich ? ' (amtlich)' : ' (aus Geometrie)' }}</td><td>{{ m2(result.mass.grundstueck, 0) }}</td></tr>
+                <tr><td>Grundfläche Hauptgebäude</td><td>{{ m2(result.mass.gf_haupt, 1) }}</td></tr>
+                <tr><td>Grundfläche Garagen, Nebenanlagen</td><td>{{ m2(result.mass.gf_neben, 1) }}</td></tr>
+                <tr><td>Geschossfläche</td><td>{{ m2(result.mass.geschossflaeche, 1) }}</td></tr>
+                <tr><td>Brutto-Rauminhalt</td><td>{{ num(result.mass.bri, 0) }} m³</td></tr>
+                <tr><td>GRZ</td><td>{{ num(result.mass.grz) }}<span class="muted"> / zul. {{ st.data.baurecht.grz_max === null ? 'nicht eingetragen' : num(st.data.baurecht.grz_max) }}</span></td></tr>
+                <tr><td>GRZ mit Nebenanlagen</td><td>{{ num(result.mass.grz_neben) }}</td></tr>
+                <tr><td>GFZ</td><td>{{ num(result.mass.gfz) }}<span class="muted"> / zul. {{ st.data.baurecht.gfz_max === null ? 'nicht eingetragen' : num(st.data.baurecht.gfz_max) }}</span></td></tr>
+              </table>
+            </section>
+          </div>
+
+          <!-- ===================== Baurecht ===================== -->
+          <div v-else-if="tab === 'baurecht'" class="tabbody">
+            <section>
+              <h2>Rechtsgrundlage</h2>
+              <p>{{ LAND[project.bundesland] ?? project.bundesland }}: {{ cfg ? `${cfg.paragraf}, ${cfg.stand}` : 'keine Regeln hinterlegt' }}</p>
+              <p v-if="cfg && !cfg.abgeglichen" class="warn">Diese Regeln sind nicht mit dem aktuellen Gesetzestext abgeglichen. Ergebnisse gelten als nicht geprüft.</p>
+              <p class="muted small">Leere Felder bedeuten: nicht geprüft. Die Prüfung zeigt dann keinen Verstoß, aber auch kein „in Ordnung“.</p>
+            </section>
+            <section>
+              <h2>Gebiet und Gebäude</h2>
+              <div class="form">
+                <label class="field wide">Gebietstyp
+                  <select :value="st.data.baurecht.gebietstyp" @change="setR('gebietstyp', ($event.target as HTMLSelectElement).value as Baurecht['gebietstyp'])">
+                    <option v-for="[k, l] in GEBIET" :key="k" :value="k">{{ l }}</option>
+                  </select></label>
+                <label class="field">Gebäudeklasse
+                  <select :value="st.data.baurecht.gebaeudeklasse ?? ''" @change="setR('gebaeudeklasse', ($event.target as HTMLSelectElement).value ? Number(($event.target as HTMLSelectElement).value) : null)">
+                    <option value="">nicht festgelegt</option><option v-for="k in 5" :key="k" :value="k">GK {{ k }}</option>
+                  </select></label>
+                <label class="field check"><input type="checkbox" :checked="st.data.baurecht.wohngebaeude" @change="setR('wohngebaeude', ($event.target as HTMLInputElement).checked)" />Wohngebäude</label>
+                <label class="field wide">Abweichende Tiefe aus Satzung / B-Plan (Faktor × H)
+                  <NumField :model-value="st.data.baurecht.tiefe_satzung_faktor" nullable placeholder="keine" @update:model-value="v => setR('tiefe_satzung_faktor', v)" /></label>
+              </div>
+            </section>
+            <section>
+              <h2>Maß der baulichen Nutzung</h2>
+              <div class="form">
+                <label class="field">GRZ zulässig<NumField :model-value="st.data.baurecht.grz_max" nullable placeholder="nicht eingetragen" @update:model-value="v => setR('grz_max', v)" /></label>
+                <label class="field">GFZ zulässig<NumField :model-value="st.data.baurecht.gfz_max" nullable placeholder="nicht eingetragen" @update:model-value="v => setR('gfz_max', v)" /></label>
+                <label class="field">Vollgeschosse höchstens<NumField :model-value="st.data.baurecht.vollgeschosse_max" :digits="0" nullable placeholder="nicht eingetragen" @update:model-value="v => setR('vollgeschosse_max', v)" /></label>
+                <span />
+                <label class="field">Wandhöhe höchstens<NumField :model-value="st.data.baurecht.wandhoehe_max_nhn" unit="m ü. NHN" nullable placeholder="–" @update:model-value="v => setR('wandhoehe_max_nhn', v)" /></label>
+                <label class="field">Firsthöhe höchstens<NumField :model-value="st.data.baurecht.firsthoehe_max_nhn" unit="m ü. NHN" nullable placeholder="–" @update:model-value="v => setR('firsthoehe_max_nhn', v)" /></label>
+              </div>
+            </section>
+            <section>
+              <h2>Baugrenzen, Baulinien, Sperrflächen</h2>
+              <div v-for="(l, k) in DRAW_LABEL" :key="k" class="shapes">
+                <div class="row"><strong class="grow">{{ l }}n</strong>
+                  <button :disabled="!scene || !!drawMode" @click="startDraw(k)">{{ l }} zeichnen</button></div>
+                <ul>
+                  <li v-for="(s, i) in st.data.baurecht[k]" :key="i"><span class="grow">{{ l }} {{ i + 1 }} · {{ s.length }} Punkte</span>
+                    <button class="link" @click="removeShape(k, i)">Entfernen</button></li>
+                  <li v-if="!st.data.baurecht[k].length" class="muted">keine</li>
+                </ul>
+              </div>
+            </section>
+          </div>
+
+          <!-- ===================== Daten ===================== -->
+          <div v-else class="tabbody">
+            <section v-if="scene">
+              <h2>Geodaten</h2>
+              <p class="muted small">Abgerufen am {{ datum(scene.erstellt) }}</p>
+              <table class="grid">
+                <thead><tr><th>Quelle</th><th>Lizenz</th></tr></thead>
+                <tbody><tr v-for="q in scene.quellen" :key="q.titel"><td>{{ q.titel }}<br /><span class="muted">{{ q.vermerk }}</span></td><td>{{ q.lizenz }}</td></tr></tbody>
+              </table>
+              <p v-if="scene.nutzung === null" class="warn small">Nutzung (ALKIS) nicht geladen: öffentliche Flächen unbekannt, Abstandsflächen über die Grenze hinaus gelten als nicht geprüft.</p>
+              <RouterLink to="/umgebungsmodell"><button>Im Umgebungsmodell neu laden</button></RouterLink>
+            </section>
+            <section v-if="cfg">
+              <h2>Prüfregeln</h2>
+              <table class="kv">
+                <tr><td>Grundlage</td><td>{{ cfg.paragraf }}</td></tr>
+                <tr><td>Fassung</td><td>{{ cfg.stand }}</td></tr>
+                <tr><td>Abgeglichen</td><td>{{ cfg.abgeglichen ? 'ja' : 'nein' }}</td></tr>
+                <tr><td>Mindesttiefe</td><td>{{ m(cfg.mindesttiefe) }}</td></tr>
+                <tr><td>Grenzbebauung</td><td>bis {{ m(cfg.grenzbebauung.max_mittlere_wandhoehe) }} mittl. Wandhöhe, {{ m(cfg.grenzbebauung.max_laenge_je_grenze) }} je Grenze, {{ m(cfg.grenzbebauung.max_laenge_gesamt) }} gesamt</td></tr>
+              </table>
+              <p class="muted small">Quelle: {{ cfg.quelle }}</p>
+            </section>
+          </div>
+        </aside>
+      </div>
+    </template>
+  </div>
+</template>
+
+<style scoped>
+.tool { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.bar { display: flex; align-items: center; gap: 6px; padding: 5px 8px; border-bottom: 1px solid #000; }
+.bar button { padding: 3px 9px; }
+.bar button.on { background: #000; color: #fff; }
+.variants { display: inline-flex; border: 1px solid #000; }
+.variants button { border: none; border-right: 1px solid #000; }
+.variants button:last-child { border-right: none; }
+.sep { width: 1px; height: 20px; background: var(--line); margin: 0 4px; }
+.save { font-size: 11px; color: var(--muted); margin-left: 6px; }
+.save.fehler { color: var(--violation); }
+.confirm { display: inline-flex; gap: 4px; align-items: center; }
+.main { flex: 1; display: grid; min-height: 0; }
+.viewarea { position: relative; min-width: 0; min-height: 0; }
+.empty { display: flex; flex-direction: column; height: 100%; align-items: center; justify-content: center; gap: 8px; }
+.help, .drawhint { position: absolute; left: 8px; top: 38px; background: rgba(255,255,255,.92); border: 1px solid var(--line); padding: 4px 8px;
+  font-size: 11px; z-index: 3; }
+.drawhint { border-color: #1565c0; display: flex; gap: 8px; align-items: center; }
+.drawhint button { padding: 1px 8px; }
+.legend { position: absolute; left: 8px; bottom: 8px; background: rgba(255,255,255,.92); border: 1px solid var(--line); padding: 3px 8px;
+  font-size: 11px; display: flex; align-items: center; gap: 4px; z-index: 3; }
+.sw { display: inline-block; width: 12px; height: 9px; margin-left: 8px; }
+.sw:first-child { margin-left: 0; }
+.sw.af { background: #8bd17c; } .sw.v { background: var(--violation); } .sw.p { background: var(--check); }
+.sw.line { height: 3px; background: #000; } .sw.bg { height: 0; border-top: 2px dashed #1565c0; }
+.schnitt { overflow: hidden; min-width: 0; min-height: 0; }
+.viewarea { display: flex; flex-direction: column; }
+.layerbar { display: flex; gap: 12px; padding: 5px 8px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.layerbar .check { display: flex; align-items: center; gap: 4px; font-size: 11px; }
+.viewarea > .v3d { flex: 1; min-height: 0; height: auto; }
+.pad { padding: 10px; }
+.splitter { cursor: col-resize; background: #fff; border-left: 1px solid #000; }
+.splitter:hover { background: var(--bg-soft); }
+.props { overflow: auto; min-width: 0; display: flex; flex-direction: column; }
+.result { padding: 10px 12px; border-bottom: 1px solid #000; display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
+.result.bad strong { color: var(--violation); }
+.findings { margin: 0; padding-left: 16px; font-size: 11px; }
+.findings li.v { color: var(--violation); }
+.tabs { display: flex; border-bottom: 1px solid #000; }
+.tabs button { flex: 1; border: none; border-right: 1px solid var(--line); padding: 6px; }
+.tabs button:last-child { border-right: none; }
+.tabs button.on { background: #000; color: #fff; }
+.tabbody section { padding: 10px 12px; border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 6px; }
+.tabbody h3 { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin-top: 6px; }
+.form { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 10px; align-items: end; }
+.form .wide { grid-column: 1 / -1; }
+.field.check { flex-direction: row; align-items: center; gap: 6px; color: var(--text); font-size: 12px; }
+.field.check input { width: auto; }
+.actions { margin-top: 4px; }
+.kv { border-collapse: collapse; width: 100%; }
+.kv td { border-bottom: 1px solid var(--line); padding: 3px 0; vertical-align: top; }
+.kv td:last-child { text-align: right; font-variant-numeric: tabular-nums; padding-left: 8px; }
+.af td.verstoss { color: var(--violation); font-weight: 600; }
+.af tr.s-verstoss td { color: var(--violation); }
+.af td.nicht_geprueft { color: var(--check); }
+.af tbody tr { cursor: help; }
+.small { font-size: 11px; margin: 0; }
+.warn { color: var(--check); }
+.shapes ul { list-style: none; padding: 0; margin: 4px 0 8px; }
+.shapes li { display: flex; gap: 6px; padding: 2px 0; border-bottom: 1px solid var(--line); }
+p { margin: 0; }
+</style>
