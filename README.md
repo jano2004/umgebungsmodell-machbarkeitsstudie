@@ -69,18 +69,6 @@ py -3.12 -m venv .venv
 pip install -r requirements.txt
 ```
 
-## Etappe 1: Testabruf
-
-```bash
-python scripts/probe.py "Im Wiesengrund 48, 53639 Königswinter" --out ../out/nrw
-```
-
-Ergebnis in `out/nrw/`: `summary.json`, `lageplan.png`, `modell3d.png`.
-Abgerufene Daten liegen im Cache unter `backend/data/cache/` und werden beim
-nächsten Lauf nicht erneut geladen.
-
-Tests: `python -m pytest`
-
 ## Hinweis
 
 Vorprüfung, ersetzt keinen bauordnungsrechtlichen Nachweis.
