@@ -6,13 +6,12 @@ Rechner, ohne Login, ohne Cloud, ohne kostenpflichtige API.
 
 ## Download
 
-| Version | Stand | Download |
-|---|---|---|
-| **0.6.1** (aktuell) | 19.12.2026 · Start per Doppelklick (start.bat / start.command), Musterdaten | [ZIP herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/archive/refs/tags/v0.6.1.zip) |
-| 0.6.0 | 18.12.2026 · Umgebungsmodell, Machbarkeitsstudie, Schnitt, Auswertung | [ZIP herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/archive/refs/tags/v0.6.0.zip) |
+| Version | Stand | Mac | Windows |
+|---|---|---|---|
+| **0.6.2** (aktuell) | 18.12.2026 · Getrennte Downloads für Mac und Windows | [Mac herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.6.2/umgebungsmodell-machbarkeitsstudie-mac.zip) | [Windows herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.6.2/umgebungsmodell-machbarkeitsstudie-windows.zip) |
+| 0.6.1 | 18.12.2026 · Start per Doppelklick, Musterdaten | [Mac herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.6.1/umgebungsmodell-machbarkeitsstudie-mac.zip) | [Windows herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.6.1/umgebungsmodell-machbarkeitsstudie-windows.zip) |
+| 0.6.0 | 18.12.2026 · Umgebungsmodell, Machbarkeitsstudie, Schnitt, Auswertung | [ZIP (beide)](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/archive/refs/tags/v0.6.0.zip) | [ZIP (beide)](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/archive/refs/tags/v0.6.0.zip) |
 
-ZIP entpacken, Python 3.12 installieren und im entpackten Ordner `python3.12 start.py` ausführen
-(Windows: `py -3.12 start.py`). Oder einfach doppelklicken: `start.bat` (Windows) bzw. `start.command` (Mac). Details unter „Starten“. Alle Versionen: [Releases](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases).
 
 ## Machbarkeitsstudie bedienen
 
