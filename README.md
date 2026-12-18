@@ -4,6 +4,16 @@ Lokale Web-App für Architekturbüros: Umgebungsmodell aus amtlichen Geodaten un
 Machbarkeitsstudie mit Abstandsflächenprüfung. Läuft komplett auf dem eigenen
 Rechner, ohne Login, ohne Cloud, ohne kostenpflichtige API.
 
+## Download
+
+| Version | Stand | Download |
+|---|---|---|
+| **0.6.0** (aktuell) | 18.12.2026 · Umgebungsmodell, Machbarkeitsstudie, Schnitt, Auswertung | [ZIP herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/archive/refs/tags/v0.6.0.zip) |
+| Entwicklungsstand (main) | laufend, kann unfertig sein | [ZIP herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/archive/refs/heads/main.zip) |
+
+ZIP entpacken, Python 3.12 installieren und im entpackten Ordner `python3.12 start.py` ausführen
+(Windows: `py -3.12 start.py`). Details unter „Starten“. Alle Versionen: [Releases](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases).
+
 ## Machbarkeitsstudie bedienen
 
 - Baukörper ziehen: verschieben, mit gedrückter Umschalttaste nur entlang der Körperachsen.

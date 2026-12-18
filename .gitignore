@@ -7,3 +7,6 @@ out/
 node_modules/
 # frontend/dist wird mitgeliefert, damit Node.js nicht nötig ist
 .DS_Store
+
+# Übertragungsarchive
+*.tar.gz
