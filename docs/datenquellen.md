@@ -36,9 +36,9 @@ Quellenvermerk RLP: „©GeoBasis-DE / LVermGeoRP (Jahr), dl-de/by-2-0, http://w
 
 ## Ergebnis der Testabrufe (Umgriff 300 × 300 m)
 
-| | Oberpleis, Im Wiesengrund 48 | Mainz-Gonsenheim, Lennebergstraße 10 |
+| | Musterstadt, Musterstraße 1 | Musterstadt, Musterstraße 2 |
 |---|---|---|
-| Flurstück am Punkt | Gemarkung Oberpleis, Flur 1, Nr. 444, 695 m² | Gemarkung Gonsenheim, Flur 18, Nr. 127, 1.568 m² |
+| Flurstück am Punkt | Gemarkung Musterstadt, Flur 1, Nr. 100, 700 m² | Gemarkung Musterstadt, Flur 2, Nr. 200, 1.500 m² |
 | Flurstücke | 158 | 139 |
 | Gebäudeumringe | 165 | 215 |
 | 3D-Gebäude | 160 | 209 |

@@ -99,10 +99,10 @@ async function remove(id: number, name: string) {
 
         <template v-if="form.modus === 'adresse'">
           <div class="row">
-            <label class="field grow">Straße<input v-model="form.strasse" placeholder="Im Wiesengrund" /></label>
+            <label class="field grow">Straße<input v-model="form.strasse" placeholder="Musterstraße" /></label>
             <label class="field" style="width: 90px">Hausnummer<input v-model="form.hausnummer" /></label>
           </div>
-          <label class="field">Ort<input v-model="form.ort" placeholder="53639 Königswinter" /></label>
+          <label class="field">Ort<input v-model="form.ort" placeholder="12345 Musterstadt" /></label>
         </template>
         <template v-else>
           <div class="row">

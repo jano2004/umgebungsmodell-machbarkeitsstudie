@@ -1,7 +1,7 @@
 """Etappe 1: Datenabruf für eine Adresse testen.
 
 Aufruf:
-    python -m scripts.probe "Im Wiesengrund 48, 53639 Königswinter" --out ../out/nrw
+    python -m scripts.probe "Musterstraße 1, 12345 Musterstadt" --out ../out/nrw
 
 Ergebnis: summary.json, lageplan.png (Draufsicht) und modell3d.png (3D-Vorschau).
 """
