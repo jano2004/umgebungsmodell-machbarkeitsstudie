@@ -12,7 +12,7 @@ Rechner, ohne Login, ohne Cloud, ohne kostenpflichtige API.
 | Entwicklungsstand (main) | laufend, kann unfertig sein | [ZIP herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/archive/refs/heads/main.zip) |
 
 ZIP entpacken, Python 3.12 installieren und im entpackten Ordner `python3.12 start.py` ausführen
-(Windows: `py -3.12 start.py`). Details unter „Starten“. Alle Versionen: [Releases](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases).
+(Windows: `py -3.12 start.py`). Oder einfach doppelklicken: `start.bat` (Windows) bzw. `start.command` (Mac). Details unter „Starten“. Alle Versionen: [Releases](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases).
 
 ## Machbarkeitsstudie bedienen
 
