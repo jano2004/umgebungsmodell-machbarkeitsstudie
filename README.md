@@ -4,11 +4,6 @@ Lokale Web-App für Architekturbüros: Umgebungsmodell aus amtlichen Geodaten un
 Machbarkeitsstudie mit Abstandsflächenprüfung. Läuft komplett auf dem eigenen
 Rechner, ohne Login, ohne Cloud, ohne kostenpflichtige API.
 
-**Stand: Etappe 6** – Projekte, Speicherung, Umgebungsmodell (Karte, Bereich, Geodatenabruf, 3D),
-Machbarkeitsstudie (Baukörper in 3D und im Schnitt, Abstandsflächen und Maß der Nutzung live geprüft,
-Varianten) und Auswertung (Variantenvergleich, Export PDF/CSV). Exporte DXF/IFC/OBJ, Ansichten und
-Schnitte des Umgebungsmodells (Etappe 4) folgen.
-
 ## Machbarkeitsstudie bedienen
 
 - Baukörper ziehen: verschieben, mit gedrückter Umschalttaste nur entlang der Körperachsen.
