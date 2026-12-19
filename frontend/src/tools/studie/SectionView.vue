@@ -135,8 +135,10 @@ const model = computed(() => {
   return { f, cuts, ter, nb, nbCut, behind: [...behind, ...strips], labels, ownTags, ansicht, grenzen: grenzen.filter(s => s > s0 && s < s1), s0, s1, zmin, zmax, violBodies }
 })
 
+// beim Ziehen Maßstab und Ausschnitt festhalten, sonst wandert der Körper unter dem Zeiger weg
+const frozenBox = shallowRef<{ s0: number; s1: number; zmin: number; zmax: number } | null>(null)
 const view = computed(() => {
-  const m = model.value, pad = 36, top = props.readonly ? 8 : 8
+  const m = frozenBox.value ?? model.value, pad = 36, top = props.readonly ? 8 : 8
   const W = size.value.w, H = size.value.h
   const k = Math.max(0.5, Math.min((W - 2 * pad) / (m.s1 - m.s0), (H - pad - top - 28) / (m.zmax - m.zmin)))
   const ox = (W - (m.s1 - m.s0) * k) / 2, oy = top + ((H - pad - top) - (m.zmax - m.zmin) * k) / 2
@@ -227,6 +229,21 @@ const labelPos = computed(() => {
   return out
 })
 
+/** ±0,00 gegenüber dem Gelände an den Außenkanten (Mittel) */
+function gelaendeText(c: { b: Body; p: { s0: number; s1: number } }) {
+  const f = model.value.f
+  const zs = [c.p.s0, c.p.s1].map(s => props.terrain(...at(f, s))).filter((z): z is number => z !== null)
+  if (!zs.length) return ''
+  const d = c.b.nullhoehe - zs.reduce((a, b) => a + b, 0) / zs.length
+  return `${d >= 0 ? '+' : '−'}${de(Math.abs(d))} m über Gelände (Mittel)`
+}
+const dragTag = computed(() => {
+  const di = dragInfo.value; if (!di) return null
+  const c = paths.value.bodies.find(x => x.b.id === di.id); if (!c) return null
+  const sign = di.dz > 0.004 ? '+' : di.dz < -0.004 ? '−' : '±'
+  return { x: (c.x0 + c.x1) / 2, y: Math.min(c.yFirst, c.yTop) - 6, text: `±0,00 = ${de(di.nullhoehe)}  (${sign}${de(Math.abs(di.dz))} m)` }
+})
+
 /** Wandhöhe H und Abstandsflächentiefe an den geschnittenen Wänden des gewählten Körpers */
 const dims = computed(() => {
   const out: { x: number; y1: number; y2: number; hx: number; tx: number; ty: number; label: string; tlabel: string; color: string; side: number }[] = []
@@ -257,31 +274,49 @@ const scale = computed(() => {
 
 // ------------------------------------------------------------------ Ziehen
 
-let drag: { id: string; kind: 'move' | 'null'; x0: number; y0: number; body: Body } | null = null
+// Körper ziehen: waagerecht = entlang der Schnittlinie, senkrecht = Höhe (±0,00).
+// Die ersten Pixel entscheiden die Richtung, mit Umschalttaste frei in beide Richtungen.
+let drag: { id: string; kind: 'move' | 'null'; x0: number; y0: number; body: Body; axis: 'h' | 'v' | null } | null = null
+const dragInfo = ref<{ id: string; dz: number; nullhoehe: number } | null>(null)
 function down(ev: PointerEvent, b: Body, kind: 'move' | 'null') {
   if (props.readonly) return
   ev.stopPropagation()
   emit('select', b.id)
   frozen.value = frame.value
-  drag = { id: b.id, kind, x0: ev.clientX, y0: ev.clientY, body: JSON.parse(JSON.stringify(b)) }
+  const m = model.value
+  frozenBox.value = { s0: m.s0, s1: m.s1, zmin: m.zmin, zmax: m.zmax }
+  drag = { id: b.id, kind, x0: ev.clientX, y0: ev.clientY, body: JSON.parse(JSON.stringify(b)), axis: kind === 'null' ? 'v' : null }
   svgEl.value?.setPointerCapture(ev.pointerId)
   emit('dragstart')
 }
 function move(ev: PointerEvent) {
   if (!drag) return
   const k = view.value.k, f = frame.value
-  if (drag.kind === 'move') {
-    const ds = Math.round(((ev.clientX - drag.x0) / k) / 0.05) * 0.05
-    emit('drag', drag.id, { x: Math.round((drag.body.x + f.d[0] * ds) * 100) / 100, y: Math.round((drag.body.y + f.d[1] * ds) * 100) / 100 })
-  } else {
-    const dz = Math.round(((drag.y0 - ev.clientY) / k) * 100) / 100
-    emit('drag', drag.id, { nullhoehe: Math.round((drag.body.nullhoehe + dz) * 100) / 100 })
+  const dx = ev.clientX - drag.x0, dy = drag.y0 - ev.clientY
+  if (drag.kind === 'move' && !ev.shiftKey && !drag.axis) {
+    if (Math.max(Math.abs(dx), Math.abs(dy)) < 5) return
+    drag.axis = Math.abs(dx) >= Math.abs(dy) ? 'h' : 'v'
   }
+  const free = drag.kind === 'move' && ev.shiftKey
+  const patch: Partial<Body> = {}
+  if (free || drag.axis === 'h') {
+    const ds = Math.round((dx / k) / 0.05) * 0.05
+    patch.x = Math.round((drag.body.x + f.d[0] * ds) * 100) / 100
+    patch.y = Math.round((drag.body.y + f.d[1] * ds) * 100) / 100
+  }
+  if (free || drag.axis === 'v') {
+    // 1 cm, bei grobem Maßstab 5 cm
+    const step = k < 12 ? 0.05 : 0.01
+    const dz = Math.round((dy / k) / step) * step
+    patch.nullhoehe = Math.round((drag.body.nullhoehe + dz) * 100) / 100
+    dragInfo.value = { id: drag.id, dz: patch.nullhoehe - drag.body.nullhoehe, nullhoehe: patch.nullhoehe }
+  } else dragInfo.value = null
+  emit('drag', drag.id, patch)
 }
 function up(ev: PointerEvent) {
   if (!drag) return
   svgEl.value?.releasePointerCapture(ev.pointerId)
-  drag = null; frozen.value = null
+  drag = null; frozen.value = null; frozenBox.value = null; dragInfo.value = null
   emit('dragend')
 }
 
@@ -366,7 +401,9 @@ const MODES: SectionMode[] = ['quer', 'laengs', 'N', 'O', 'S', 'W']
           <line v-for="(sk, i) in c.sockel" :key="i" :x1="sk.x" :x2="sk.x" :y1="sk.y1" :y2="sk.y2" stroke="#000" stroke-width="1" stroke-dasharray="3 2" />
           <path v-if="c.keller" :d="c.keller" fill="#f1f1f1" stroke="#000" stroke-width="1.2" pointer-events="none" />
           <path :d="c.d" :fill="c.isSel ? '#fff' : '#fafafa'" :stroke="c.viol ? C.v : '#000'" :stroke-width="c.isSel ? 2.4 : 1.6"
-                :style="{ cursor: readonly ? 'default' : 'ew-resize' }" @pointerdown="down($event, c.b, 'move')" />
+                :style="{ cursor: readonly ? 'default' : 'move' }" @pointerdown="down($event, c.b, 'move')">
+            <title v-if="!readonly">Ziehen: waagerecht verschieben oder senkrecht die Höhe (±0,00) ändern. Umschalttaste: frei in beide Richtungen.</title>
+          </path>
           <template v-for="(fl, i) in c.floors" :key="i">
             <line v-if="fl.line" :x1="fl.x0" :x2="fl.x1" :y1="fl.y" :y2="fl.y" stroke="#000" stroke-width="0.9" pointer-events="none" />
             <line v-if="fl.lichte !== null" :x1="fl.x0 + 2" :x2="fl.x1 - 2" :y1="fl.lichte" :y2="fl.lichte" stroke="#888" stroke-width="0.7" stroke-dasharray="4 3" pointer-events="none" />
@@ -378,6 +415,7 @@ const MODES: SectionMode[] = ['quer', 'laengs', 'N', 'O', 'S', 'W']
             <path :d="`M${c.x0 - 34},${c.yNull}l-6,-9h12z`" :fill="C.null" :style="{ cursor: readonly ? 'default' : 'ns-resize' }"
                   @pointerdown="down($event, c.b, 'null')" />
             <text :x="c.x0 - 6" :y="c.yNull + 12" font-size="9" :fill="C.null" text-anchor="end">±0,00 = {{ de(c.b.nullhoehe) }}</text>
+            <text v-if="!readonly" :x="c.x0 - 6" :y="c.yNull + 23" font-size="8" fill="#777" text-anchor="end">{{ gelaendeText(c) }}</text>
             <!-- Oberkante Wand, First -->
             <line :x1="c.x1" :x2="c.x1 + 34" :y1="c.yTop" :y2="c.yTop" stroke="#000" stroke-width="0.8" />
             <text :x="c.x1 + 36" :y="c.yTop + 3" font-size="9">OK Wand {{ de(c.ok) }}</text>
@@ -395,6 +433,11 @@ const MODES: SectionMode[] = ['quer', 'laengs', 'N', 'O', 'S', 'W']
             <line :x1="d.tx" :x2="d.tx" :y1="d.ty - 9" :y2="d.ty + 3" :stroke="d.color" stroke-width="1.2" />
             <text :x="(d.x + d.tx) / 2" :y="d.ty - 8" font-size="9" :fill="d.color === C.ok ? '#2f6b27' : d.color" text-anchor="middle" font-weight="600">{{ d.tlabel }}</text>
           </template>
+        </g>
+        <!-- Höhe beim Ziehen -->
+        <g v-if="dragTag" pointer-events="none">
+          <rect :x="dragTag.x - 92" :y="dragTag.y - 30" width="184" height="20" fill="#000" rx="2" />
+          <text :x="dragTag.x" :y="dragTag.y - 16" font-size="10.5" fill="#fff" text-anchor="middle">{{ dragTag.text }}</text>
         </g>
         <!-- Maßstabsleiste, Titel -->
         <g :transform="`translate(14, ${view.H - 16})`">
