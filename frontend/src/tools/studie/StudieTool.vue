@@ -16,7 +16,7 @@ import NW from '../../rules/config/NW.json'
 import RP from '../../rules/config/RP.json'
 import { type Baurecht, type Body, type BodyType, corners, evaluate, type RuleConfig, wallHeightFromStoreys } from '../../rules/engine'
 import { inside, type P } from '../../rules/geometry'
-import { autoName, KIND_LABEL, newStorey, sortStoreys, type Storey, type StoreyKind } from '../../rules/storeys'
+import { autoName, KIND_LABEL, newStorey, sortStoreys, type Storey, type StoreyKind, type StoreyMetrics } from '../../rules/storeys'
 import { buildSite, type Geschoss, newBody, parcelCenter, terrainSampler, terrainUnder, TYP_LABEL } from './site'
 
 const CONFIGS: Record<string, RuleConfig> = { NW: NW as unknown as RuleConfig, RP: RP as unknown as RuleConfig }
@@ -154,6 +154,20 @@ function moveStorey(i: number, dir: -1 | 1) {
 }
 function setStorey<K extends keyof Storey>(id: string, key: K, v: Storey[K]) {
   changeSel(b => { const g = b.geschossliste.find(x => x.id === id); if (g) g[key] = v })
+}
+function setErw(id: string, wall: number, v: number | null) {
+  if (v === null) return
+  changeSel(b => {
+    const g = b.geschossliste.find(x => x.id === id); if (!g) return
+    const r = [...(g.erweiterung ?? [0, 0, 0, 0])] as [number, number, number, number]
+    r[wall] = v; g.erweiterung = r
+  })
+}
+const storeyLabel = (id: string) => { const l = sel.value?.geschossliste ?? []; const i = l.findIndex(x => x.id === id); return i >= 0 ? (l[i].name.trim() || autoName(l, i)) : '' }
+function artLabel(art: StoreyKind, m?: StoreyMetrics): string {
+  if (art !== 'unter' || !m) return KIND_LABEL[art]
+  if (m.keller === null) return 'Untergeschoss'
+  return `${m.keller ? 'Keller' : 'oberirdisch'} (+${num(m.ueber_gelaende)} m)`
 }
 function setRueck(id: string, wall: number, v: number | null) {
   if (v === null) return
@@ -401,7 +415,7 @@ const GEBIET: [Baurecht['gebietstyp'], string][] = [['regel', 'Allgemein (Wohn-,
                   <tbody>
                     <tr v-for="(g, i) in sel.geschossliste" :key="g.id" class="nohl">
                       <td><input class="nm" :value="g.name" :placeholder="autoName(sel.geschossliste, i)" @change="setStorey(g.id, 'name', ($event.target as HTMLInputElement).value)" /></td>
-                      <td class="art">{{ KIND_LABEL[g.art] }}</td>
+                      <td class="art" :title="g.art === 'unter' ? selMetrics.geschosse[i]?.rechenweg.join('\n') : ''">{{ artLabel(g.art, selMetrics.geschosse[i]) }}</td>
                       <td class="num"><NumField v-if="g.art !== 'dach'" :model-value="g.hoehe" :min="1" @update:model-value="v => setStorey(g.id, 'hoehe', v!)" /><span v-else class="muted">Dach</span></td>
                       <td class="num"><NumField v-if="g.art !== 'dach'" :model-value="g.lichte" :min="0.5" @update:model-value="v => setStorey(g.id, 'lichte', v!)" />
                         <span v-else class="muted">{{ num(selMetrics.geschosse[i]?.lichte) }}</span></td>
@@ -419,14 +433,21 @@ const GEBIET: [Baurecht['gebietstyp'], string][] = [['regel', 'Allgemein (Wohn-,
                   <button title="Vollgeschoss oben anfügen" @click="addStorey('voll')">+ Geschoss</button>
                   <button :disabled="hasTop" title="Staffelgeschoss (zurückgesetzt) oben anfügen" @click="addStorey('staffel')">+ Staffel</button>
                   <button :disabled="hasTop" title="Dachgeschoss im Dachraum anfügen" @click="addStorey('dach')">+ Dachgeschoss</button>
-                  <button title="Untergeschoss unter dem EG anfügen" @click="addStorey('unter')">+ UG</button>
+                  <button title="Keller- bzw. Untergeschoss unter dem EG anfügen" @click="addStorey('unter')">+ Keller</button>
                 </div>
+                <p v-if="selMetrics.keller_frei.length" class="muted small">Kellerwände über Gelände (±0,00 minus mittleres Gelände):
+                  {{ selMetrics.keller_frei.map(k => `${k.richtung} ${num(k.hoehe)} m`).join(' · ') }}<template v-if="selMetrics.unterbauung > 0.05"> · Unterbauung außerhalb des Hauses {{ m2(selMetrics.unterbauung, 1) }} (GRZ II)</template></p>
                 <p class="muted small">Von unten nach oben. Höhen in m (Rohbau OK FFB bis OK FFB). VG: Vollgeschoss nach {{ cfg?.vollgeschoss?.paragraf ?? 'Landesrecht (nicht hinterlegt)' }}, Rechenweg im Tooltip.</p>
                 <template v-for="g in sel.geschossliste" :key="'x' + g.id">
                   <div v-if="g.art === 'staffel'" class="form form4">
                     <span class="field wide">Rücksprung Staffelgeschoss je Wand</span>
                     <label v-for="w in 4" :key="w" class="field">{{ wallDir(w - 1) }}
                       <NumField :model-value="g.ruecksprung?.[w - 1] ?? 0" unit="m" :min="0" @update:model-value="v => setRueck(g.id, w - 1, v)" /></label>
+                  </div>
+                  <div v-if="g.art === 'unter'" class="form form4">
+                    <span class="field wide">Grundriss {{ storeyLabel(g.id) }} je Wand: + größer, − kleiner als das Haus</span>
+                    <label v-for="w in 4" :key="w" class="field">{{ wallDir(w - 1) }}
+                      <NumField :model-value="g.erweiterung?.[w - 1] ?? 0" unit="m" :min="-20" :max="30" @update:model-value="v => setErw(g.id, w - 1, v)" /></label>
                   </div>
                   <div v-if="g.art === 'dach'" class="form">
                     <label class="field">Aufbau Boden + Dach (DG)<NumField :model-value="g.aufbau ?? 0.4" unit="m" :min="0" @update:model-value="v => setStorey(g.id, 'aufbau', v!)" /></label>
@@ -488,7 +509,8 @@ const GEBIET: [Baurecht['gebietstyp'], string][] = [['regel', 'Allgemein (Wohn-,
               <table class="kv">
                 <tr><td>Grundstücksfläche{{ project.data.grundstueck.flaeche_amtlich ? ' (amtlich)' : ' (aus Geometrie)' }}</td><td>{{ m2(result.mass.grundstueck, 0) }}</td></tr>
                 <tr><td>Grundfläche Hauptgebäude</td><td>{{ m2(result.mass.gf_haupt, 1) }}</td></tr>
-                <tr><td>Grundfläche Garagen, Nebenanlagen</td><td>{{ m2(result.mass.gf_neben, 1) }}</td></tr>
+                <tr><td>Grundfläche Garagen, Nebenanlagen{{ result.mass.unterbauung > 0.05 ? ', Kellerunterbauung' : '' }}</td><td>{{ m2(result.mass.gf_neben, 1) }}</td></tr>
+                <tr v-if="result.mass.unterbauung > 0.05"><td class="muted">davon Kellerunterbauung (§ 19 Abs. 4 BauNVO)</td><td>{{ m2(result.mass.unterbauung, 1) }}</td></tr>
                 <tr><td>Geschossfläche</td><td>{{ m2(result.mass.geschossflaeche, 1) }}</td></tr>
                 <tr><td>Brutto-Rauminhalt</td><td>{{ num(result.mass.bri, 0) }} m³</td></tr>
                 <tr><td>GRZ</td><td>{{ num(result.mass.grz) }}<span class="muted"> / zul. {{ st.data.baurecht.grz_max === null ? 'nicht eingetragen' : num(st.data.baurecht.grz_max) }}</span></td></tr>

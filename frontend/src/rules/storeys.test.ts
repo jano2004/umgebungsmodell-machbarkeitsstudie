@@ -128,3 +128,46 @@ describe('Schnitt mit Staffelgeschoss', () => {
     expect(z(0)).toBeCloseTo(109, 6)
   })
 })
+
+describe('Abstandsfläche reicht nur mit einem Stück über die Grenze', () => {
+  it('schmaler Nachbarstreifen vor einem Teil der Wand wird erkannt', () => {
+    // Grundstück bis y = −6, davor Straße (öffentlich) außer einem 1,4 m breiten Nachbarstreifen bei x = 0,2 … 1,6
+    const parcel: [number, number][] = [[-20, -6], [20, -6], [20, 20], [-20, 20]]
+    const street1: [number, number][] = [[-40, -26], [0.2, -26], [0.2, -6], [-40, -6]]
+    const street2: [number, number][] = [[1.6, -26], [40, -26], [40, -6], [1.6, -6]]
+    const b = body([V('a'), V('b')], { x: -4 })    // Wand Süd von x = −10 bis 2 bei y = −5: 1 m bis zur Grenze
+    const r = evaluate([b], site({ parcel: [parcel], publicAreas: [street1, street2] }), baurecht(), cfg)
+    const s = r.walls.find(w => w.wall === 0)!
+    expect(s.vorhanden).toBeCloseTo(1, 2)
+    expect(s.status).toBe('verstoss')
+  })
+})
+
+describe('Kellergeschoss', () => {
+  const K = (o: Partial<Storey> = {}): Storey => ({ id: 'k', name: '', art: 'unter', hoehe: 2.75, lichte: 2.4, ...o })
+  it('Keller 3 m größer nach Süden: Unterbauung 36 m² zählt zur GRZ II, nicht zur GF', () => {
+    const r = evaluate([body([K({ erweiterung: [3, 0, 0, 0] }), V('a'), V('b')], { nullhoehe: 100.3 })], site({ parcelArea: 1000 }), baurecht(), cfg)
+    const m = r.bodies[0]
+    expect(m.geschosse[0].flaeche).toBeCloseTo(156, 6)
+    expect(m.geschosse[0].keller).toBe(true)
+    expect(m.geschosse[0].ueber_gelaende).toBeCloseTo(0.3, 6)
+    expect(m.unterbauung).toBeCloseTo(36, 6)
+    expect(m.geschossflaeche).toBeCloseTo(240, 6)
+    expect(r.mass.gf_neben).toBeCloseTo(36, 6)
+    expect(r.mass.grz).toBe(0.12)
+    expect(r.mass.grz_neben).toBe(0.16)
+    expect(m.bri).toBeCloseTo(120 * 6 + 156 * 2.75, 6)
+  })
+  it('Kellerwände am Hang: freiliegende Höhe je Seite', () => {
+    const slope: Site['terrain'] = (_x, y) => 100 + 0.1 * y   // Süd tiefer
+    const m = evaluate([body([K(), V('a'), V('b')], { nullhoehe: 100.5 })], site({ terrain: slope }), baurecht(), cfg).bodies[0]
+    const s = m.keller_frei.find(k => k.richtung === 'S')!, n = m.keller_frei.find(k => k.richtung === 'N')!
+    expect(s.hoehe).toBeCloseTo(1.0, 6)   // 100,5 − 99,5
+    expect(n.hoehe).toBeCloseTo(0, 6)     // Gelände 100,5
+  })
+  it('Keller ragt über die Grenze: Verstoß', () => {
+    const parcel: [number, number][] = [[-20, -7], [20, -7], [20, 20], [-20, 20]]
+    const r = evaluate([body([K({ erweiterung: [3, 0, 0, 0] }), V('a')])], site({ parcel: [parcel] }), baurecht(), cfg)
+    expect(r.findings.some(f => f.status === 'verstoss' && f.text.startsWith('Keller von'))).toBe(true)
+  })
+})

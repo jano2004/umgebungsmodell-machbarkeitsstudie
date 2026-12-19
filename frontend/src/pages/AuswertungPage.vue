@@ -58,7 +58,7 @@ interface GRow { body: string; name: string; art: string; ffb: string; hoehe: st
 function geschossRows(r: Row): GRow[] {
   return r.res.bodies.flatMap(m => {
     const b = r.bodies.find(x => x.id === m.id)!
-    return [...m.geschosse].reverse().map(g => ({ body: b.name, name: g.name, art: KIND_LABEL[g.art], ffb: `${kote(g.ffb)} (${num(b.nullhoehe + g.ffb)})`,
+    return [...m.geschosse].reverse().map(g => ({ body: b.name, name: g.name, art: g.art === 'unter' && g.keller !== null ? (g.keller ? 'Kellergeschoss' : 'Untergeschoss (oberirdisch)') : KIND_LABEL[g.art], ffb: `${kote(g.ffb)} (${num(b.nullhoehe + g.ffb)})`,
       hoehe: g.art === 'dach' ? `Dach ${num(g.hoehe)}` : num(g.hoehe), flaeche: num(g.flaeche, 1), vg: VG(g.vollgeschoss) }))
   })
 }
@@ -69,6 +69,7 @@ const KENNWERTE: [string, (r: Row) => string][] = [
   ['Umbauter Raum (m³)', r => num(r.res.mass.bri, 0)],
   ['GRZ', r => num(r.res.mass.grz)],
   ['GRZ mit Nebenanlagen', r => num(r.res.mass.grz_neben)],
+  ['davon Kellerunterbauung (m²)', r => num(r.res.mass.unterbauung, 1)],
   ['GFZ', r => num(r.res.mass.gfz)],
   ['Vollgeschosse', r => vgText(r.res)],
   ['Geschosse Hauptgebäude', r => r.res.bodies.filter(b => b.geschosse.length).map(b => b.geschosse.map(g => g.name).join(', ')).join(' / ') || '–'],

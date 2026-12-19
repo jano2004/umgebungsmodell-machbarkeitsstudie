@@ -13,6 +13,7 @@ export interface Storey {
   lichte: number                 // lichte Höhe; Dachgeschoss: aus dem Dach berechnet
   ruecksprung?: [number, number, number, number]  // nur Staffelgeschoss, je Wand 1–4 (Wand i wie corners)
   aufbau?: number                // nur Dachgeschoss: Fußboden- und Dachaufbau, von der Rohdachfläche abgezogen
+  erweiterung?: [number, number, number, number]  // nur Untergeschoss: Grundriss je Wand größer (+) oder kleiner (−) als das Haus
 }
 
 export const KIND_LABEL: Record<StoreyKind, string> = { unter: 'Untergeschoss', voll: 'Vollgeschoss', staffel: 'Staffelgeschoss', dach: 'Dachgeschoss' }
@@ -74,14 +75,37 @@ export const underDepth = (b: Body) => unterStoreys(b).reduce((s, x) => s + x.ho
 
 export interface Rect { x: number; y: number; laenge: number; breite: number }
 
-/** Grundriss des Staffelgeschosses nach den Rücksprüngen; Wand 0: lokal −y, 1: +x, 2: +y, 3: −x */
-export function staffelRect(b: Body): Rect | null {
-  const s = staffelOf(b); if (!s) return null
-  const [r0, r1, r2, r3] = (s.ruecksprung ?? [0, 0, 0, 0]).map(v => Math.max(0, v || 0))
+/** Grundriss des Hauses, je Wand nach innen versetzt (r > 0 kleiner, r < 0 größer); Wand 0: lokal −y, 1: +x, 2: +y, 3: −x */
+export function insetRect(b: Body, r: [number, number, number, number]): Rect {
+  const [r0, r1, r2, r3] = r.map(v => v || 0)
   const laenge = Math.max(0.5, b.laenge - r1 - r3), breite = Math.max(0.5, b.breite - r0 - r2)
   const du = (r3 - r1) / 2, dv = (r0 - r2) / 2
   const a = (b.drehung * Math.PI) / 180
   return { x: b.x + Math.cos(a) * du - Math.sin(a) * dv, y: b.y + Math.sin(a) * du + Math.cos(a) * dv, laenge, breite }
+}
+
+/** Grundriss des Staffelgeschosses nach den Rücksprüngen */
+export function staffelRect(b: Body): Rect | null {
+  const s = staffelOf(b); if (!s) return null
+  return insetRect(b, (s.ruecksprung ?? [0, 0, 0, 0]).map(v => Math.max(0, v || 0)) as [number, number, number, number])
+}
+
+/** Grundriss eines Untergeschosses (Erweiterung je Wand) */
+export function kellerRect(b: Body, s: Storey): Rect {
+  const e = s.erweiterung ?? [0, 0, 0, 0]
+  return insetRect(b, e.map(v => -(v || 0)) as [number, number, number, number])
+}
+/** Größter Untergeschoss-Grundriss oder null */
+export function largestKeller(b: Body): Rect | null {
+  let best: Rect | null = null
+  for (const s of unterStoreys(b)) { const r = kellerRect(b, s); if (!best || r.laenge * r.breite > best.laenge * best.breite) best = r }
+  return best
+}
+/** Ecken eines Rechtecks gegen den Uhrzeigersinn, Drehung wie der Körper */
+export function rectCorners(r: Rect, drehung: number): [number, number][] {
+  const a = (drehung * Math.PI) / 180, ux = [Math.cos(a), Math.sin(a)], uy = [-Math.sin(a), Math.cos(a)]
+  const hx = r.laenge / 2, hy = r.breite / 2
+  return ([[-hx, -hy], [hx, -hy], [hx, hy], [-hx, hy]] as const).map(([u, v]) => [r.x + ux[0] * u + uy[0] * v, r.y + ux[1] * u + uy[1] * v])
 }
 
 /** Rücksprung der Staffel an Wand i (0, wenn kein Staffelgeschoss) */
@@ -121,6 +145,8 @@ export interface StoreyMetrics {
   flaeche: number          // Brutto-Grundfläche des Geschosses
   flaeche_lichte: number   // Fläche mit lichter Höhe ≥ Mindestmaß
   vollgeschoss: boolean | null   // null = nicht geprüft
+  keller: boolean | null         // nur Untergeschoss: Kellergeschoss nach Landesrecht (null = nicht geprüft)
+  ueber_gelaende: number | null  // nur Untergeschoss: Deckenoberkante über mittlerem Gelände
   rechenweg: string[]
 }
 
@@ -143,9 +169,13 @@ export function storeyMetrics(b: Body, base: number, cfg: RuleConfig, terrainMea
   for (let i = 0; i < list.length; i++) {
     const s = list[i], name = storeyName(list, i), rech: string[] = []
     let flaeche = footprint, fl = 0, voll: boolean | null = null, hoehe = s.hoehe, lichte = s.lichte
+    let keller: boolean | null = null, ueberG: number | null = null
     const ffb = s.art === 'dach' || s.art === 'staffel' ? base : z
     if (s.art === 'unter' || s.art === 'voll') {
-      fl = s.lichte + 1e-9 >= lmin ? footprint : 0
+      if (s.art === 'unter') { const kr = kellerRect(b, s); flaeche = kr.laenge * kr.breite }
+      fl = s.lichte + 1e-9 >= lmin ? flaeche : 0
+      if (s.art === 'unter' && terrainMean !== null) ueberG = b.nullhoehe + z + s.hoehe - terrainMean
+      if (s.art === 'unter') keller = ueberG === null ? null : ueberG <= (vg?.oberirdisch_min ?? 1.6) + 1e-9
       if (!vg) { voll = s.art === 'voll' ? true : null; if (s.art === 'unter') rech.push('Regel für Vollgeschosse nicht hinterlegt: nicht geprüft.') }
       else {
         let oberirdisch: boolean | null = true
@@ -195,7 +225,7 @@ export function storeyMetrics(b: Body, base: number, cfg: RuleConfig, terrainMea
       }
     }
     if (s.art !== 'unter' || voll) below = flaeche
-    out.push({ id: s.id, name, art: s.art, ffb, hoehe, lichte, flaeche, flaeche_lichte: fl, vollgeschoss: voll, rechenweg: rech })
+    out.push({ id: s.id, name, art: s.art, ffb, hoehe, lichte, flaeche, flaeche_lichte: fl, vollgeschoss: voll, keller, ueber_gelaende: ueberG, rechenweg: rech })
   }
   return out
 }

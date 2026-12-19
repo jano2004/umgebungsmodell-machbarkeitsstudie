@@ -6,7 +6,7 @@ import {
   add, convexIntersectionArea, cross, distToSeg, dot, inside, insideAny, len, mul, norm, open, type P,
   polygonInside, polygonsIntersect, rayHit, type Ring, sub,
 } from './geometry'
-import { baseFromStoreys, setback, staffelOf, staffelRect, type Storey, type StoreyMetrics, storeyMetrics, storeysOf } from './storeys'
+import { baseFromStoreys, kellerRect, largestKeller, rectCorners, setback, staffelOf, staffelRect, type Storey, type StoreyMetrics, storeyMetrics, storeysOf } from './storeys'
 export type { Storey, StoreyKind, StoreyMetrics } from './storeys'
 
 // ------------------------------------------------------------------ Typen
@@ -90,6 +90,8 @@ export interface BodyMetrics {
   wandhoehe_basis: number           // Wände des ganzen Grundrisses (ohne Staffel)
   geschosse: StoreyMetrics[]
   vollgeschosse: number; vollgeschosse_offen: number   // offen = nicht geprüft
+  unterbauung: number                                  // Kellerfläche außerhalb des Hauses (GRZ II, § 19 Abs. 4 BauNVO)
+  keller_frei: { richtung: string; hoehe: number }[]   // wie weit die Kellerwand je Seite aus dem Gelände ragt
   oberkante_wand: number; first: number
   gelaende_min: number | null; gelaende_max: number | null
   ueber_hoechstem: number | null; sockel: number | null
@@ -100,7 +102,7 @@ export interface Result {
   bodies: BodyMetrics[]
   findings: Finding[]
   mass: {
-    grundstueck: number | null; gf_haupt: number; gf_neben: number; geschossflaeche: number; bri: number
+    grundstueck: number | null; gf_haupt: number; gf_neben: number; geschossflaeche: number; bri: number; unterbauung: number
     grz: number | null; grz_neben: number | null; gfz: number | null
   }
   verstoesse: number
@@ -208,16 +210,19 @@ export function evaluate(bodies: Body[], site: Site, br: Baurecht, cfg: RuleConf
     const roofVol = tb.dach.form === 'flach' ? 0
       : tb.dach.form === 'walm' ? dh * span * (3 * Math.max(run, span) - span) / 6   // Walmdach, Pyramide bei quadratischem Grundriss
         : tb.laenge * tb.breite * dh / 2
-    const ug = storeysOf(b).filter(s => s.art === 'unter').reduce((s, x) => s + x.hoehe, 0)
+    const ugVol = storeysOf(b).filter(s => s.art === 'unter').reduce((v, x) => { const r = kellerRect(b, x); return v + r.laenge * r.breite * x.hoehe }, 0)
+    const kr = largestKeller(b)
+    const unterbauung = kr ? Math.max(0, kr.laenge * kr.breite - convexIntersectionArea(rectCorners(kr, b.drehung), c)) : 0
     const sm = b.typ === 'haupt' ? storeyMetrics(b, whBase, cfg, gmean) : []
     const vgSm = sm.filter(s => s.vollgeschoss)
     metrics.push({
       id: b.id, grundflaeche: gf,
       geschossflaeche: b.typ === 'haupt' ? vgSm.reduce((s, x) => s + x.flaeche, 0) : 0,
-      bri: gf * (whBase + ug) + stArea * (st?.hoehe ?? 0) + roofVol,
+      bri: gf * whBase + ugVol + stArea * (st?.hoehe ?? 0) + roofVol,
       wandhoehe: whTop, wandhoehe_aus_geschossen: wallHeightFromStoreys(b) + (st?.hoehe ?? 0), dachhoehe: dh,
       wandhoehe_basis: whBase,
       geschosse: sm, vollgeschosse: vgSm.length, vollgeschosse_offen: sm.filter(s => s.vollgeschoss === null).length,
+      unterbauung, keller_frei: [],
       oberkante_wand: top, first: top + dh,
       gelaende_min: gmin, gelaende_max: gmax,
       ueber_hoechstem: gmax !== null ? b.nullhoehe - gmax : null, sockel: gmin !== null ? b.nullhoehe - gmin : null,
@@ -315,20 +320,21 @@ export function evaluate(bodies: Body[], site: Site, br: Baurecht, cfg: RuleConf
       if (!site.parcel) {
         status = 'nicht_geprueft'; rech.push('Grundstück unbekannt.')
       } else {
-        const probe = sampleWall(add(a, mul(dir, Math.min(0.05, L / 4))), sub(e, mul(dir, Math.min(0.05, L / 4))), 7)
+        const near = nearRings(a, e, n, site)
+        const probe = wallProbes(a, dir, n, L, near)
         let publicUnknown = false
         avail = Infinity
         for (const s of probe) {
           const onEdge = site.parcel.some(r => distToRingFn(s, r) < 0.05)
           if (!insideAny(s, site.parcel) && !onEdge) { avail = 0; break }
           // Punkt auf der Grenze: Strahl knapp innerhalb starten, sonst trifft er die eigene Kante nicht
-          const d1 = onEdge ? Math.max(0, rayHit(sub(s, mul(n, 0.06)), n, site.parcel) - 0.06) : rayHit(s, n, site.parcel)
+          const d1 = onEdge ? Math.max(0, rayHit(sub(s, mul(n, 0.06)), n, near.parcel) - 0.06) : rayHit(s, n, near.parcel)
           let d = d1
           if (cfg.oeffentliche_flaechen_bis_mitte && Number.isFinite(d1)) {
             const beyond = add(s, mul(n, d1 + 0.1))
             if (site.publicAreas === null) publicUnknown = true
             else {
-              const pub = site.publicAreas.filter(r => inside(beyond, r))
+              const pub = near.pub.filter(r => inside(beyond, r))
               if (pub.length) {
                 const d2 = rayHit(beyond, n, pub)
                 if (Number.isFinite(d2)) d = d1 + (d2 + 0.1) / 2
@@ -376,6 +382,14 @@ export function evaluate(bodies: Body[], site: Site, br: Baurecht, cfg: RuleConf
           flaeche: [sa, se, add(se, mul(n, nf2.need)), add(sa, mul(n, nf2.need))] })
       }
     }
+  }
+
+  // ---- Kellerwände über Gelände (Außenwände des Hauses, Deckenoberkante Keller = ±0,00)
+  for (const m of metrics) {
+    const b = bodies.find(x => x.id === m.id)!
+    if (!storeysOf(b).some(s => s.art === 'unter')) continue
+    for (const w of walls) if (w.body === b.id && !w.staffel && !Number.isNaN(w.hw))
+      m.keller_frei.push({ richtung: w.richtung, hoehe: Math.max(0, b.nullhoehe - (w.oberkante - w.hw)) })
   }
 
   // ---- Verstöße je Wand als Klartext
@@ -447,6 +461,9 @@ export function evaluate(bodies: Body[], site: Site, br: Baurecht, cfg: RuleConf
     const c = corners(b)
     if (site.parcel && !site.parcel.some(r => polygonInside(c, r)))
       findings.push({ status: 'verstoss', bodies: [b.id], text: `${b.name} liegt nicht vollständig auf dem Grundstück.` })
+    const kr = largestKeller(b)
+    if (kr && site.parcel && !site.parcel.some(r => polygonInside(rectCorners(kr, b.drehung), r)))
+      findings.push({ status: 'verstoss', bodies: [b.id], text: `Keller von ${b.name} liegt nicht vollständig auf dem Grundstück.` })
     if (br.baugrenzen.length && b.typ === 'haupt' && !br.baugrenzen.some(r => polygonInside(c, r)))
       findings.push({ status: 'verstoss', bodies: [b.id], text: `${b.name} überschreitet die Baugrenze.` })
     for (const s of br.sperrflaechen) if (polygonsIntersect(c, s))
@@ -467,10 +484,11 @@ export function evaluate(bodies: Body[], site: Site, br: Baurecht, cfg: RuleConf
   const haupt = metrics.filter(m => bodies.find(b => b.id === m.id)?.typ === 'haupt')
   const neben = metrics.filter(m => bodies.find(b => b.id === m.id)?.typ !== 'haupt')
   const gfH = haupt.reduce((s, m) => s + m.grundflaeche, 0)
-  const gfN = neben.reduce((s, m) => s + m.grundflaeche, 0)
+  const unterb = metrics.reduce((s, m) => s + m.unterbauung, 0)
+  const gfN = neben.reduce((s, m) => s + m.grundflaeche, 0) + unterb
   const gfl = metrics.reduce((s, m) => s + m.geschossflaeche, 0)
   const A = site.parcelArea
-  const mass = { ...massDerNutzung(A, gfH, gfN, gfl), bri: metrics.reduce((s, m) => s + m.bri, 0) }
+  const mass = { ...massDerNutzung(A, gfH, gfN, gfl), bri: metrics.reduce((s, m) => s + m.bri, 0), unterbauung: unterb }
   const check = (label: string, v: number | null, max: number | null, d = 2) => {
     if (max === null) findings.push({ status: 'nicht_geprueft', text: `${label}: zulässiger Wert nicht eingetragen, nicht geprüft.` })
     else if (v === null) findings.push({ status: 'nicht_geprueft', text: `${label}: Grundstücksfläche unbekannt, nicht geprüft.` })
@@ -513,6 +531,46 @@ export function massDerNutzung(A: number | null, gfHaupt: number, gfNeben: numbe
     grz_neben: A ? r2((gfHaupt + gfNeben) / A) : null,
     gfz: A ? r2(geschossflaeche / A) : null,
   }
+}
+
+/**
+ * Messpunkte auf der Wand für die verfügbare Tiefe. Die Entfernung bis zur Grenze
+ * (bzw. Mitte der öffentlichen Fläche) ändert sich zwischen den Eckpunkten der Grenzen
+ * linear, das Minimum liegt also an den Wandenden oder vor einem Eckpunkt. Deshalb:
+ * Wandenden, jeder Eckpunkt vor der Wand (lotrecht projiziert, je knapp links und rechts)
+ * und zur Sicherheit ein Raster von 0,50 m. So wird jedes Stück Abstandsfläche erfasst,
+ * das über die Grenze reicht, auch an den Ecken.
+ */
+function wallProbes(a: P, dir: P, n: P, L: number, near: { parcel: Ring[]; pub: Ring[] }): P[] {
+  const inset = Math.min(0.02, L / 4)
+  const us = new Set<number>([inset, L - inset])
+  for (let u = 0.5; u < L; u += 0.5) us.add(u)
+  for (const r of [...near.parcel, ...near.pub]) for (const v of open(r)) {
+    const w = sub(v, a), u = dot(w, dir), d = dot(w, n)
+    if (d < -0.5 || d > STRIP || u < -0.6 || u > L + 0.6) continue
+    for (const o of [-0.5, -0.3, -0.2, -0.1, -0.05, -0.02, -0.003, 0.003, 0.02, 0.05, 0.1, 0.2, 0.3, 0.5]) { const x = u + o; if (x > inset && x < L - inset) us.add(x) }
+  }
+  return [...us].sort((x, y) => x - y).map(u => add(a, mul(dir, u)))
+}
+
+/** Reichweite vor der Wand, in der Grenzen und öffentliche Flächen berücksichtigt werden (m) */
+const STRIP = 80
+const bboxCache = new WeakMap<Ring, [number, number, number, number]>()
+function bbox(r: Ring): [number, number, number, number] {
+  let b = bboxCache.get(r)
+  if (!b) {
+    b = [Infinity, Infinity, -Infinity, -Infinity]
+    for (const p of r) { b[0] = Math.min(b[0], p[0]); b[1] = Math.min(b[1], p[1]); b[2] = Math.max(b[2], p[0]); b[3] = Math.max(b[3], p[1]) }
+    bboxCache.set(r, b)
+  }
+  return b
+}
+/** Nur Flächen, die den Streifen vor der Wand berühren: spart Rechenzeit beim Ziehen */
+function nearRings(a: P, e: P, n: P, site: Site): { parcel: Ring[]; pub: Ring[] } {
+  const xs = [a[0], e[0], a[0] + n[0] * STRIP, e[0] + n[0] * STRIP], ys = [a[1], e[1], a[1] + n[1] * STRIP, e[1] + n[1] * STRIP]
+  const sb = [Math.min(...xs) - 1, Math.min(...ys) - 1, Math.max(...xs) + 1, Math.max(...ys) + 1]
+  const hit = (r: Ring) => { const b = bbox(r); return b[0] <= sb[2] && b[2] >= sb[0] && b[1] <= sb[3] && b[3] >= sb[1] }
+  return { parcel: site.parcel ?? [], pub: (site.publicAreas ?? []).filter(hit) }
 }
 
 function distToRingFn(p: P, r: Ring): number {

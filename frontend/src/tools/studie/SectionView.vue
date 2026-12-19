@@ -3,11 +3,11 @@
 // Geschossen (Rohbau- und lichte Höhe), ±0,00, Oberkante Wand, Wandhöhe H,
 // Abstandsflächentiefe, Grundstücksgrenzen und Maßstabsleiste.
 // Körper lassen sich waagerecht verschieben, der grüne Griff hebt ±0,00.
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, toRaw } from 'vue'
 import type { Scene } from '../../stores/umgebung'
 import type { Body, Result } from '../../rules/engine'
 import { roofHeight, topBody, totalWallHeight, wallHeight } from '../../rules/engine'
-import { staffelOf, storeyName, underDepth } from '../../rules/storeys'
+import { kellerRect, largestKeller, staffelOf, storeyName, underDepth } from '../../rules/storeys'
 import type { P } from '../../rules/geometry'
 import type { Terrain } from './site'
 import { at, bodyProfile, cutInterval, cutRing, type Frame, MODE_LABEL, sectionFrame, type SectionMode } from './section'
@@ -56,13 +56,13 @@ const model = computed(() => {
   for (let s = s0; s <= s1 + 1e-6; s += 0.5) { const z = props.terrain(...at(f, s)); if (z !== null) ter.push([s, z]) }
   // Nachbarn
   const nb: { s0: number; s1: number; zg: number; tr: number; fi: number }[] = []
-  for (const g of props.scene.gebaeude) {
+  for (const g of toRaw(props.scene).gebaeude) {
     if (!g.umring || props.hidden.includes(g.id)) continue
     for (const [a, b] of cutRing(g.umring, f)) if (b > s0 && a < s1) nb.push({ s0: Math.max(a, s0), s1: Math.min(b, s1), zg: g.hoehe_gelaende, tr: g.traufe, fi: g.first })
   }
   // Grundstücksgrenzen auf der Linie
   const grenzen: number[] = []
-  const own = props.scene.flurstuecke.find(x => x.eigen)
+  const own = toRaw(props.scene).flurstuecke.find(x => x.eigen)
   if (own) for (const r of own.ring) for (const [a, b] of cutRing(r, f)) grenzen.push(a, b)
   const zs = [...ter.map(t => t[1]), ...cuts.flatMap(c => [...c.p.top.map(t => t[1]), c.b.nullhoehe - underDepth(c.b)]), ...nb.map(n => n.fi)]
   const zmin = (zs.length ? Math.min(...zs) : 0) - 2, zmax = (zs.length ? Math.max(...zs) : 10) + 3
@@ -91,7 +91,10 @@ const paths = computed(() => {
   const bodies = m.cuts.map(({ b, p }) => {
     const tz = (s: number) => props.terrain(...at(m.f, s)) ?? b.nullhoehe
     const zb = b.nullhoehe, zu = zb - underDepth(b)
-    const d = `M${X(p.s0)},${Y(zu)}` + p.top.map(([s, z]) => `L${X(s).toFixed(1)},${Y(z).toFixed(1)}`).join('') + `L${X(p.s1)},${Y(zu)}Z`
+    // Keller mit eigenem Grundriss
+    const kr = largestKeller(b), ki = kr ? cutInterval({ ...b, ...kr }, m.f) : null
+    const keller = ki && zu < zb ? `M${X(ki[0])},${Y(zu)}L${X(ki[1])},${Y(zu)}L${X(ki[1])},${Y(zb)}L${X(ki[0])},${Y(zb)}Z` : ''
+    const d = `M${X(p.s0)},${Y(keller ? zb : zu)}` + p.top.map(([s, z]) => `L${X(s).toFixed(1)},${Y(z).toFixed(1)}`).join('') + `L${X(p.s1)},${Y(keller ? zb : zu)}Z`
     // Sockel bzw. Keller bis zum Gelände
     const sockel = [p.s0, p.s1].map(s => ({ x: X(s), y1: Y(zb), y2: Y(tz(s)) }))
     // Geschosse mit Bezeichnung und OK FFB
@@ -109,7 +112,9 @@ const paths = computed(() => {
           return
         }
         const fz = g.art === 'staffel' ? base : z
-        const x0 = g.art === 'staffel' ? (ti ? X(ti[0]) : X(p.s0)) : X(p.s0), x1 = g.art === 'staffel' ? (ti ? X(ti[1]) : X(p.s1)) : X(p.s1)
+        const gi = g.art === 'staffel' ? ti : g.art === 'unter' ? cutInterval({ ...b, ...kellerRect(b, g) }, m.f) : [p.s0, p.s1] as [number, number]
+        if (!gi) { if (g.art === 'unter') z += g.hoehe; return }
+        const x0 = X(gi[0]), x1 = X(gi[1])
         if (g.art === 'staffel' && !ti) return
         floors.push({ y: Y(fz + g.hoehe), lichte: Y(fz + g.lichte), label: `${nm} OK FFB ${kote(fz - zb)} · ${de(g.hoehe)} · l. ${de(g.lichte)}`,
           ly: Y(fz + g.hoehe / 2), x0, x1, line: b.wandhoehe === null })
@@ -122,7 +127,7 @@ const paths = computed(() => {
       if (zu < zb) floors.push({ y: Y(zb), lichte: null, label: '', ly: 0, x0: X(p.s0), x1: X(p.s1), line: true })
     }
     const isSel = b.id === props.selected
-    return { b, p, d, sockel, floors, isSel, viol: m.violBodies.has(b.id), x0: X(p.s0), x1: X(p.s1), yNull: Y(zb),
+    return { b, p, d, keller, sockel, floors, isSel, viol: m.violBodies.has(b.id), x0: X(p.s0), x1: X(p.s1), yNull: Y(zb),
       yTop: Y(zb + totalWallHeight(b)), yFirst: Math.min(...p.top.map(t => Y(t[1]))), k,
       ok: zb + totalWallHeight(b), first: Math.max(...p.top.map(t => t[1])) }
   })
@@ -243,6 +248,7 @@ const MODES: SectionMode[] = ['quer', 'laengs', 'N', 'O', 'S', 'W']
         <!-- Baukörper -->
         <g v-for="c in paths.bodies" :key="c.b.id">
           <line v-for="(sk, i) in c.sockel" :key="i" :x1="sk.x" :x2="sk.x" :y1="sk.y1" :y2="sk.y2" stroke="#000" stroke-width="1" stroke-dasharray="3 2" />
+          <path v-if="c.keller" :d="c.keller" fill="#f1f1f1" stroke="#000" stroke-width="1.2" pointer-events="none" />
           <path :d="c.d" :fill="c.isSel ? '#fff' : '#fafafa'" :stroke="c.viol ? C.v : '#000'" :stroke-width="c.isSel ? 2.4 : 1.6"
                 :style="{ cursor: readonly ? 'default' : 'ew-resize' }" @pointerdown="down($event, c.b, 'move')" />
           <template v-for="(fl, i) in c.floors" :key="i">

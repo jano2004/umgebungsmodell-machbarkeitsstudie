@@ -10,7 +10,7 @@ import { decodeF32 } from '../../geo'
 import type { Scene } from '../../stores/umgebung'
 import type { Baurecht, Body, Result } from '../../rules/engine'
 import { corners, roofHeight, topBody, totalWallHeight, wallHeight } from '../../rules/engine'
-import { staffelOf, vollStoreys } from '../../rules/storeys'
+import { largestKeller, staffelOf, underDepth, vollStoreys } from '../../rules/storeys'
 import type { P } from '../../rules/geometry'
 import { bodyTriangles, type Terrain, terrainUnder } from './site'
 
@@ -67,8 +67,13 @@ const raycaster = new THREE.Raycaster()
 let frame = 0, ro: ResizeObserver
 let labels: { el: HTMLDivElement; p: THREE.Vector3 }[] = []
 
-function clear(grp: THREE.Group) {
-  grp.traverse(o => { const m = o as THREE.Mesh; m.geometry?.dispose(); (m.material as THREE.Material | undefined)?.dispose?.() })
+/**
+ * Gruppe leeren. Bei den Gruppen, die beim Ziehen in jedem Bild neu entstehen, werden die
+ * Materialien nicht freigegeben: sonst verwirft Three.js die Shader und übersetzt sie im
+ * nächsten Bild neu, das kostet je Bild spürbar Zeit. Die Materialien räumt der Browser weg.
+ */
+function clear(grp: THREE.Group, materials = true) {
+  grp.traverse(o => { const m = o as THREE.Mesh; m.geometry?.dispose(); if (materials) (m.material as THREE.Material | undefined)?.dispose?.() })
   grp.clear()
 }
 function tz(x: number, y: number, fallback: number) { return props.terrain(x, y) ?? fallback }
@@ -186,7 +191,7 @@ function addLabel(text: string, p: THREE.Vector3, cls = '') {
 const de = (x: number, d = 2) => x.toLocaleString('de-DE', { minimumFractionDigits: d, maximumFractionDigits: d })
 
 function buildDynamic() {
-  clear(g.koerper); clear(g.af); clear(g.griffe)
+  clear(g.koerper, false); clear(g.af, false); clear(g.griffe, false)
   labels.forEach(l => l.el.remove()); labels = []
   const res = props.result
   const violBodies = new Set(res?.findings.filter(f => f.status === 'verstoss').flatMap(f => f.bodies ?? []) ?? [])
@@ -207,6 +212,21 @@ function buildDynamic() {
       mw.castShadow = md.castShadow = true
       g.koerper.add(mw, md)
       for (const m of [mw, md]) g.koerper.add(new THREE.LineSegments(new THREE.EdgesGeometry(m.geometry, 20), new THREE.LineBasicMaterial({ color: edgeCol })))
+    }
+    // Keller halbtransparent, durch das Gelände sichtbar
+    const kr = largestKeller(b)
+    if (kr) {
+      const kb: Body = { ...b, ...kr, dach: { ...b.dach, form: 'flach' } }
+      const { wand, dach } = bodyTriangles(kb, b.nullhoehe - underDepth(b), 0, 0)
+      for (const t of [wand, dach]) {
+        const km = mesh(t, 0x6d6d6d, ud) as THREE.Mesh
+        km.material = new THREE.MeshBasicMaterial({ color: 0x6d6d6d, transparent: true, opacity: 0.16, depthTest: false, depthWrite: false, side: THREE.DoubleSide })
+        km.renderOrder = 4
+        g.koerper.add(km)
+        const kl = new THREE.LineSegments(new THREE.EdgesGeometry(km.geometry, 20), new THREE.LineBasicMaterial({ color: 0x555555, transparent: true, opacity: 0.6, depthTest: false }))
+        kl.renderOrder = 4
+        g.koerper.add(kl)
+      }
     }
     const c = corners(b)
     // feine Geschosslinien zwischen den Vollgeschossen (nur wenn die Wandhöhe aus den Geschossen kommt)
@@ -281,7 +301,7 @@ function buildDynamic() {
 }
 
 function buildRecht() {
-  clear(g.recht)
+  clear(g.recht, false)
   const br = props.baurecht
   for (const r of br.baugrenzen) g.recht.add(drapedLine(r, COL.baugrenze, true, true))
   for (const l of br.baulinien) g.recht.add(drapedLine(l, COL.baugrenze, false))
@@ -296,7 +316,7 @@ function buildRecht() {
 }
 
 function buildSchnitt() {
-  clear(g.schnitt)
+  clear(g.schnitt, false)
   const l = props.sectionLine; if (!l) return
   g.schnitt.add(drapedLine(l, 0x000000, false, true))
   for (const [i, p] of l.entries()) {
@@ -499,7 +519,7 @@ onMounted(() => {
   loop()
   buildStatic(); buildDynamic(); buildRecht(); buildSchnitt(); fit()
 })
-onBeforeUnmount(() => { cancelAnimationFrame(frame); ro?.disconnect(); Object.values(g).forEach(clear); renderer?.dispose() })
+onBeforeUnmount(() => { cancelAnimationFrame(frame); ro?.disconnect(); Object.values(g).forEach(x => clear(x)); renderer?.dispose() })
 
 watch(() => props.scene, () => { buildStatic(); buildDynamic(); buildRecht(); fit() })
 watch(() => props.hidden, buildStatic)

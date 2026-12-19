@@ -1,6 +1,7 @@
 // Brücke zwischen der Umgebungsszene (Backend) und dem Regelmodul.
 // Lokale Koordinaten in m relativ zum Projektnullpunkt (x Ost, y Nord),
 // Höhen absolut in m ü. NHN.
+import { toRaw } from 'vue'
 import { decodeF32 } from '../../geo'
 import type { Scene } from '../../stores/umgebung'
 import type { Project } from '../../api/client'
@@ -12,7 +13,9 @@ import { sid } from '../../rules/storeys'
 export type Terrain = (x: number, y: number) => number | null
 
 /** Bilineare Abfrage des Geländerasters der Szene, Ergebnis in m ü. NHN */
-export function terrainSampler(s: Scene): Terrain {
+export function terrainSampler(scene: Scene): Terrain {
+  // ohne Vue-Proxy: die Prüfung fragt das Raster beim Ziehen tausendfach ab
+  const s = toRaw(scene)
   const t = s.gelaende, h = decodeF32(t.heights), H = s.nullpunkt.H
   return (x, y) => {
     const c = (x - t.x0) / t.cell, r = (t.y0 - y) / t.cell
@@ -26,7 +29,9 @@ export function terrainSampler(s: Scene): Terrain {
   }
 }
 
-export function buildSite(s: Scene, p: Project, terrain: Terrain): Site {
+export function buildSite(scene: Scene, p: Project, terrain: Terrain): Site {
+  // Szene ohne Vue-Proxy: die Grenzprüfung liest die Umringe beim Ziehen sehr oft
+  const s = toRaw(scene)
   const own = s.flurstuecke.find(f => f.eigen)
   const parcel: Ring[] | null = own ? own.ring : null
   const geo = own ? own.ring.reduce((a, r) => a + Math.abs(area(r)), 0) : null
