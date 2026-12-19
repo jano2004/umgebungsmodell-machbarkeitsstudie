@@ -9,7 +9,8 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { decodeF32 } from '../../geo'
 import type { Scene } from '../../stores/umgebung'
 import type { Baurecht, Body, Result } from '../../rules/engine'
-import { corners, roofHeight, wallHeight } from '../../rules/engine'
+import { corners, roofHeight, topBody, totalWallHeight, wallHeight } from '../../rules/engine'
+import { staffelOf, vollStoreys } from '../../rules/storeys'
 import type { P } from '../../rules/geometry'
 import { bodyTriangles, type Terrain, terrainUnder } from './site'
 
@@ -193,16 +194,34 @@ function buildDynamic() {
     const wh = wallHeight(b), dh = roofHeight(b)
     const tu = terrainUnder(b, props.terrain)
     const bottom = Math.min(b.nullhoehe, tu?.min ?? b.nullhoehe) - 0.3
-    const { wand, dach } = bodyTriangles(b, bottom, wh, dh)
+    // mit Staffelgeschoss: Sockelkörper mit Flachdach, darauf der kleinere Staffelkörper mit dem Dach
+    const st = staffelOf(b)
+    const parts = st
+      ? [bodyTriangles({ ...b, dach: { ...b.dach, form: 'flach' } }, bottom, wh, 0), bodyTriangles(topBody(b), b.nullhoehe + wh, totalWallHeight(b), dh)]
+      : [bodyTriangles(b, bottom, wh, dh)]
     const ud = { body: b.id, handle: 'move' }
-    const mw = mesh(wand, COL.wand, ud), md = mesh(dach, COL.dach, ud)
-    mw.castShadow = md.castShadow = true
-    g.koerper.add(mw, md)
     const sel = b.id === props.selected
     const edgeCol = violBodies.has(b.id) ? COL.afVerstoss : sel ? COL.gewaehlt : COL.kante
-    for (const m of [mw, md]) g.koerper.add(new THREE.LineSegments(new THREE.EdgesGeometry(m.geometry, 20), new THREE.LineBasicMaterial({ color: edgeCol })))
-    // ±0,00 als Linie um den Körper
+    for (const { wand, dach } of parts) {
+      const mw = mesh(wand, COL.wand, ud), md = mesh(dach, COL.dach, ud)
+      mw.castShadow = md.castShadow = true
+      g.koerper.add(mw, md)
+      for (const m of [mw, md]) g.koerper.add(new THREE.LineSegments(new THREE.EdgesGeometry(m.geometry, 20), new THREE.LineBasicMaterial({ color: edgeCol })))
+    }
     const c = corners(b)
+    // feine Geschosslinien zwischen den Vollgeschossen (nur wenn die Wandhöhe aus den Geschossen kommt)
+    if (b.wandhoehe === null) {
+      const vs = vollStoreys(b)
+      let z = b.nullhoehe
+      const ctr: P = [b.x, b.y]
+      const cc = c.map(p => [p[0] + (p[0] - ctr[0]) * 0.004, p[1] + (p[1] - ctr[1]) * 0.004] as P)
+      for (let i = 0; i < vs.length - 1; i++) {
+        z += vs[i].hoehe
+        const ln = cc.map(p => T(p[0], p[1], z)); ln.push(ln[0])
+        g.koerper.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(ln), new THREE.LineBasicMaterial({ color: 0x9a9a9a })))
+      }
+    }
+    // ±0,00 als Linie um den Körper
     const zl = c.map(p => T(p[0], p[1], b.nullhoehe)); zl.push(zl[0])
     g.koerper.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(zl), new THREE.LineBasicMaterial({ color: COL.null })))
   }
@@ -233,7 +252,7 @@ function buildDynamic() {
   // Griffe am gewählten Körper
   const b = props.readonly ? null : props.bodies.find(x => x.id === props.selected)
   if (b) {
-    const wh = wallHeight(b), dh = roofHeight(b), top = b.nullhoehe + wh
+    const wh = wallHeight(b), dh = roofHeight(b), top = b.nullhoehe + wh, okTop = b.nullhoehe + totalWallHeight(b)
     const c = corners(b)
     const box = (s: number, color: number) => new THREE.Mesh(new THREE.BoxGeometry(s, s, s), new THREE.MeshBasicMaterial({ color, depthTest: false }))
     for (let i = 0; i < 4; i++) {
@@ -251,9 +270,9 @@ function buildDynamic() {
     ring.rotation.x = Math.PI / 2; ring.position.copy(T(b.x, b.y, top)); g.griffe.add(ring)
     // Wandhöhe: Kegel über der Mitte
     const cone = new THREE.Mesh(new THREE.ConeGeometry(0.5, 1.1, 16), new THREE.MeshBasicMaterial({ color: 0x000000, depthTest: false }))
-    cone.position.copy(T(b.x, b.y, top + dh + 1.2)); cone.userData = { body: b.id, handle: 'height' }; cone.renderOrder = 10
+    cone.position.copy(T(b.x, b.y, okTop + dh + 1.2)); cone.userData = { body: b.id, handle: 'height' }; cone.renderOrder = 10
     g.griffe.add(cone)
-    addLabel(`OK Wand ${de(top)}`, T(b.x, b.y, top + dh + 2.4), 'dim')
+    addLabel(`OK Wand ${de(okTop)}`, T(b.x, b.y, okTop + dh + 2.4), 'dim')
     // ±0,00: grüner Würfel an Ecke 0
     const nz = box(0.7, COL.null); nz.position.copy(T(c[0][0], c[0][1], b.nullhoehe)); nz.userData = { body: b.id, handle: 'null' }; nz.renderOrder = 10
     g.griffe.add(nz)

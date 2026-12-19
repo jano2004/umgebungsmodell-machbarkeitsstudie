@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { api, ApiError, type Variant } from '../api/client'
 import type { Baurecht, Body } from '../rules/engine'
 import { defaultBaurecht } from '../tools/studie/site'
+import { migrateBody } from '../rules/storeys'
 
 // Varianten der Machbarkeitsstudie mit Rückgängig/Wiederholen und
 // automatischem Speichern. Die Variantendaten liegen in der SQLite-Datenbank.
@@ -13,7 +14,8 @@ const MAX_HISTORY = 100
 let timer: ReturnType<typeof setTimeout> | null = null
 
 function normalize(d: Record<string, unknown> | undefined): StudyData {
-  const k = (d?.koerper as Body[] | undefined) ?? []
+  // alte Varianten (nur Geschosszahl) werden hier in eine Geschossliste umgewandelt
+  const k = ((d?.koerper as Body[] | undefined) ?? []).map(b => migrateBody(JSON.parse(JSON.stringify(b))))
   return { koerper: k, baurecht: { ...defaultBaurecht(), ...((d?.baurecht as Partial<Baurecht>) ?? {}) } }
 }
 

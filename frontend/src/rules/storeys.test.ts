@@ -1,0 +1,130 @@
+import { describe, expect, it } from 'vitest'
+import NW from './config/NW.json'
+import { type Baurecht, type Body, evaluate, type RuleConfig, type Site, type Storey } from './engine'
+import { migrateBody, storeyName } from './storeys'
+import { bodyProfile, sectionFrame } from '../tools/studie/section'
+
+const cfg = NW as unknown as RuleConfig
+const baurecht = (o: Partial<Baurecht> = {}): Baurecht => ({
+  gebietstyp: 'regel', gebaeudeklasse: 3, wohngebaeude: true, grz_max: null, gfz_max: null, vollgeschosse_max: null,
+  wandhoehe_max_nhn: null, firsthoehe_max_nhn: null, tiefe_satzung_faktor: null, baugrenzen: [], baulinien: [], sperrflaechen: [], ...o,
+})
+const V = (id: string, hoehe = 3, lichte = 2.5): Storey => ({ id, name: '', art: 'voll', hoehe, lichte })
+const SG = (r: [number, number, number, number], hoehe = 3, lichte = 2.5): Storey => ({ id: 's', name: '', art: 'staffel', hoehe, lichte, ruecksprung: r })
+const DG = (aufbau = 0.4): Storey => ({ id: 'd', name: '', art: 'dach', hoehe: 0, lichte: 0, aufbau })
+// 12 × 10 m, Wand 0 = Süd (y = −5), Wand 1 = Ost, Wand 2 = Nord, Wand 3 = West
+const body = (gl: Storey[], o: Partial<Body> = {}): Body => ({
+  id: 'A', name: 'Haus A', typ: 'haupt', x: 0, y: 0, laenge: 12, breite: 10, drehung: 0, geschossliste: gl,
+  wandhoehe: null, nullhoehe: 100, dach: { form: 'flach', neigung: 0, first: 'laengs' }, ...o,
+})
+const big: [number, number][] = [[-100, -100], [100, -100], [100, 100], [-100, 100]]
+const site = (o: Partial<Site> = {}): Site => ({ terrain: () => 100, parcel: [big], parcelArea: 40000, neighbours: [], publicAreas: [], ...o })
+
+describe('Umwandlung alter Varianten', () => {
+  it('Geschosszahl und Höhen werden zur Geschossliste EG, 1. OG, 2. OG', () => {
+    const old = { id: 'A', name: 'A', typ: 'haupt', x: 0, y: 0, laenge: 12, breite: 10, drehung: 0, geschosse: 3,
+      geschosshoehen: [3, 2.8], lichte_eg: 2.6, lichte_og: 2.5, wandhoehe: null, nullhoehe: 100,
+      dach: { form: 'flach', neigung: 0, first: 'laengs' } } as unknown as Body
+    const b = migrateBody(old)
+    expect(b.geschossliste.map(g => g.hoehe)).toEqual([3, 2.8, 2.8])
+    expect(b.geschossliste.map(g => g.lichte)).toEqual([2.6, 2.5, 2.5])
+    expect(b.geschossliste.map((_, i) => storeyName(b.geschossliste, i))).toEqual(['EG', '1. OG', '2. OG'])
+    expect('geschosse' in b).toBe(false)
+    const r = evaluate([b], site(), baurecht(), cfg)
+    expect(r.bodies[0].wandhoehe).toBeCloseTo(8.6, 6)
+    expect(r.bodies[0].vollgeschosse).toBe(3)
+  })
+  it('bereits umgewandelte Körper bleiben unverändert', () => {
+    const b = body([V('a'), V('b')])
+    expect(migrateBody(JSON.parse(JSON.stringify(b))).geschossliste).toEqual(b.geschossliste)
+  })
+})
+
+describe('Geschossfläche mit Staffelgeschoss', () => {
+  it('Staffel 12 × 8,5 m über 120 m²: mehr als 3/4, also Vollgeschoss, GF 342 m²', () => {
+    const r = evaluate([body([V('a'), V('b'), SG([1.5, 0, 0, 0])])], site(), baurecht(), cfg)
+    const m = r.bodies[0]
+    expect(m.geschosse[2].flaeche).toBeCloseTo(102, 6)
+    expect(m.geschosse[2].vollgeschoss).toBe(true)
+    expect(m.vollgeschosse).toBe(3)
+    expect(m.geschossflaeche).toBeCloseTo(342, 6)
+    expect(m.geschosse[2].rechenweg.join(' ')).toContain('§ 2 Abs. 6 BauO NRW')
+    expect(m.wandhoehe).toBeCloseTo(9, 6)
+  })
+  it('Staffel 12 × 7 m = 84 m² ≤ 90 m²: kein Vollgeschoss, GF 240 m²', () => {
+    const m = evaluate([body([V('a'), V('b'), SG([3, 0, 0, 0])])], site(), baurecht(), cfg).bodies[0]
+    expect(m.geschosse[2].vollgeschoss).toBe(false)
+    expect(m.vollgeschosse).toBe(2)
+    expect(m.geschossflaeche).toBeCloseTo(240, 6)
+  })
+  it('Staffel mit lichter Höhe unter 2,30 m ist kein Vollgeschoss', () => {
+    const m = evaluate([body([V('a'), V('b'), SG([0.5, 0, 0, 0], 2.5, 2.2)])], site(), baurecht(), cfg).bodies[0]
+    expect(m.geschosse[2].vollgeschoss).toBe(false)
+  })
+})
+
+describe('Vollgeschoss-Regel Dachgeschoss', () => {
+  const dg = (neigung: number) => evaluate([body([V('a'), V('b'), DG()], { dach: { form: 'sattel', neigung, first: 'laengs' } })],
+    site(), baurecht(), cfg).bodies[0].geschosse[2]
+  it('45° Satteldach: 4,6 m × 12 m = 55,2 m² ≤ 90 m², kein Vollgeschoss', () => {
+    const g = dg(45)
+    expect(g.flaeche_lichte).toBeCloseTo(55.2, 6)
+    expect(g.vollgeschoss).toBe(false)
+  })
+  it('70° Satteldach: über 90 m² mit 2,30 m, Vollgeschoss', () => {
+    const g = dg(70)
+    expect(g.flaeche_lichte).toBeGreaterThan(90)
+    expect(g.vollgeschoss).toBe(true)
+  })
+  it('Zahl der Vollgeschosse wird gegen den Höchstwert geprüft', () => {
+    const r = evaluate([body([V('a'), V('b'), DG()], { dach: { form: 'sattel', neigung: 70, first: 'laengs' } })],
+      site(), baurecht({ vollgeschosse_max: 2 }), cfg)
+    expect(r.findings.some(f => f.status === 'verstoss' && f.text.includes('3 Vollgeschosse'))).toBe(true)
+  })
+  it('Untergeschoss 0,5 m über Gelände ist Kellergeschoss, 2 m darüber oberirdisch', () => {
+    const ug: Storey = { id: 'u', name: '', art: 'unter', hoehe: 2.75, lichte: 2.4 }
+    const keller = evaluate([body([ug, V('a'), V('b')], { nullhoehe: 100.5 })], site(), baurecht(), cfg).bodies[0]
+    expect(keller.geschosse[0].vollgeschoss).toBe(false)
+    expect(keller.geschosse[1].ffb).toBe(0)
+    const hoch = evaluate([body([ug, V('a'), V('b')], { nullhoehe: 102 })], site(), baurecht(), cfg).bodies[0]
+    expect(hoch.geschosse[0].vollgeschoss).toBe(true)
+    expect(hoch.vollgeschosse).toBe(3)
+  })
+})
+
+describe('Abstandsfläche bei Rücksprung', () => {
+  // Grundstück: Süd 4 m vor der Wand (y = −9), Nord 3,5 m (y = 8,5)
+  const parcel: [number, number][] = [[-30, -9], [30, -9], [30, 8.5], [-30, 8.5]]
+  const r = evaluate([body([V('a'), V('b'), SG([2, 0, 0, 0])])], site({ parcel: [parcel] }), baurecht(), cfg)
+  it('Außenwand Süd zählt nur bis zur Decke über dem 1. OG', () => {
+    const s = r.walls.find(w => w.wall === 0)!
+    expect(s.h).toBeCloseTo(6, 6)
+    expect(s.noetig).toBe(3)
+    expect(s.status).toBe('ok')
+  })
+  it('Staffelwand Süd: eigene H ab Gelände, Tiefe ab der zurückgesetzten Wand', () => {
+    const sg = r.walls.find(w => w.wall === 4)!
+    expect(sg.staffel).toBe(true)
+    expect(sg.h).toBeCloseTo(9, 6)
+    expect(sg.noetig).toBe(3.6)
+    expect(sg.vorhanden).toBeCloseTo(6, 6)
+    expect(sg.status).toBe('ok')
+    expect(sg.a[1]).toBeCloseTo(-3, 6)
+  })
+  it('bündige Wand Nord reicht bis zur Oberkante Staffel: 3,6 m nötig, 3,5 m vorhanden', () => {
+    const n = r.walls.find(w => w.wall === 2)!
+    expect(n.h).toBeCloseTo(9, 6)
+    expect(n.status).toBe('verstoss')
+    expect(r.walls.filter(w => w.staffel)).toHaveLength(1)
+  })
+})
+
+describe('Schnitt mit Staffelgeschoss', () => {
+  it('Querschnitt ist gestuft: 106 vor dem Rücksprung, 109 über dem Staffel', () => {
+    const b = body([V('a'), V('b'), SG([2, 0, 0, 0])])
+    const p = bodyProfile(b, sectionFrame('quer', b, [0, 0]))!
+    const z = (s: number) => p.top.reduce((a, t) => (Math.abs(t[0] - s) < Math.abs(a[0] - s) ? t : a))[1]
+    expect(z(-4.5)).toBeCloseTo(106, 6)
+    expect(z(0)).toBeCloseTo(109, 6)
+  })
+})

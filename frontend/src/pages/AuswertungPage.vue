@@ -14,6 +14,7 @@ import NW from '../rules/config/NW.json'
 import RP from '../rules/config/RP.json'
 import { type Baurecht, type Body, evaluate, type Result, type RuleConfig } from '../rules/engine'
 import { buildSite, defaultBaurecht, terrainSampler } from '../tools/studie/site'
+import { KIND_LABEL, migrateBody } from '../rules/storeys'
 
 const CONFIGS: Record<string, RuleConfig> = { NW: NW as unknown as RuleConfig, RP: RP as unknown as RuleConfig }
 const ps = useProjectStore()
@@ -36,7 +37,7 @@ const rows = computed<Row[]>(() => {
   if (!site.value || !cfg.value) return []
   return variants.value.map(v => {
     const d = v.data as { koerper?: Body[]; baurecht?: Partial<Baurecht> }
-    const bodies = d.koerper ?? [], baurecht = { ...defaultBaurecht(), ...(d.baurecht ?? {}) }
+    const bodies = (d.koerper ?? []).map(b => migrateBody(JSON.parse(JSON.stringify(b)))), baurecht = { ...defaultBaurecht(), ...(d.baurecht ?? {}) }
     return { v, bodies, baurecht, res: evaluate(bodies, site.value!, baurecht, cfg.value!), main: (bodies.find(b => b.typ === 'haupt') ?? bodies[0])?.id ?? null }
   })
 })
@@ -44,6 +45,22 @@ const rows = computed<Row[]>(() => {
 function minAbstand(r: Result): number | null {
   const v = r.walls.filter(w => !w.privilegiert && w.vorhanden !== null).map(w => w.vorhanden as number)
   return v.length ? Math.min(...v) : null
+}
+function vgText(r: Result): string {
+  const h = r.bodies.filter(b => b.geschosse.length)
+  if (!h.length) return '–'
+  const m = h.reduce((a, b) => (b.vollgeschosse > a.vollgeschosse ? b : a))
+  return m.vollgeschosse_offen ? `${m.vollgeschosse} (+${m.vollgeschosse_offen} nicht geprüft)` : String(m.vollgeschosse)
+}
+const kote = (z: number) => (z === 0 ? '±0,00' : (z > 0 ? '+' : '−') + num(Math.abs(z)))
+const VG = (v: boolean | null) => (v === null ? 'nicht geprüft' : v ? 'ja' : 'nein')
+interface GRow { body: string; name: string; art: string; ffb: string; hoehe: string; flaeche: string; vg: string }
+function geschossRows(r: Row): GRow[] {
+  return r.res.bodies.flatMap(m => {
+    const b = r.bodies.find(x => x.id === m.id)!
+    return [...m.geschosse].reverse().map(g => ({ body: b.name, name: g.name, art: KIND_LABEL[g.art], ffb: `${kote(g.ffb)} (${num(b.nullhoehe + g.ffb)})`,
+      hoehe: g.art === 'dach' ? `Dach ${num(g.hoehe)}` : num(g.hoehe), flaeche: num(g.flaeche, 1), vg: VG(g.vollgeschoss) }))
+  })
 }
 const KENNWERTE: [string, (r: Row) => string][] = [
   ['Grundfläche gesamt (m²)', r => num(r.res.mass.gf_haupt + r.res.mass.gf_neben, 1)],
@@ -53,7 +70,8 @@ const KENNWERTE: [string, (r: Row) => string][] = [
   ['GRZ', r => num(r.res.mass.grz)],
   ['GRZ mit Nebenanlagen', r => num(r.res.mass.grz_neben)],
   ['GFZ', r => num(r.res.mass.gfz)],
-  ['Vollgeschosse', r => String(Math.max(0, ...r.bodies.filter(b => b.typ === 'haupt').map(b => b.geschosse)))],
+  ['Vollgeschosse', r => vgText(r.res)],
+  ['Geschosse Hauptgebäude', r => r.res.bodies.filter(b => b.geschosse.length).map(b => b.geschosse.map(g => g.name).join(', ')).join(' / ') || '–'],
   ['Wandhöhe max. (m)', r => num(Math.max(0, ...r.res.bodies.map(b => b.wandhoehe)))],
   ['Kleinster Abstand zur Grenze (m)', r => num(minAbstand(r.res))],
   ['Verstöße', r => String(r.res.verstoesse)],
@@ -84,6 +102,9 @@ function csv() {
   const lines = [['Kennwert', ...rows.value.map(r => `Variante ${r.v.name}`)].map(q).join(';')]
   for (const [label, f] of KENNWERTE) lines.push([label, ...rows.value.map(f)].map(q).join(';'))
   lines.push('')
+  lines.push(['Variante', 'Baukörper', 'Geschoss', 'Art', 'OK FFB (m ü. NHN)', 'Höhe (m)', 'Fläche (m²)', 'Vollgeschoss'].map(q).join(';'))
+  for (const r of rows.value) for (const g of geschossRows(r)) lines.push([r.v.name, g.body, g.name, g.art, g.ffb, g.hoehe, g.flaeche, g.vg].map(q).join(';'))
+  lines.push('')
   for (const r of rows.value) for (const f of r.res.findings.filter(x => x.status === 'verstoss')) lines.push([`Verstoß Variante ${r.v.name}`, f.text].map(q).join(';'))
   lines.push(q('Vorprüfung, ersetzt keinen bauordnungsrechtlichen Nachweis.'))
   download(new Blob(['\ufeff' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' }), fileBase() + '.csv')
@@ -99,6 +120,7 @@ async function pdf() {
       const sec = sections.get(r.v.id)
       const schnitt = sec ? await sec.toPng(2) : null
       varianten.push({ name: r.v.name, bild, schnitt, schnitt_titel: 'Querschnitt durch das Hauptgebäude',
+        geschosse: geschossRows(r).map(g => `${g.body}, ${g.name} (${g.art}): OK FFB ${g.ffb} · Höhe ${g.hoehe} m · ${g.flaeche} m² · Vollgeschoss ${g.vg}`),
         verstoesse: r.res.findings.filter(f => f.status === 'verstoss').map(f => f.text), nicht_geprueft: r.res.ungeprueft })
     }
     const p = project.value
@@ -160,6 +182,13 @@ const setSec = (id: number) => (el: unknown) => { if (el) sections.set(id, el as
                              :bodies="r.bodies" :selected="r.main" :result="r.res" mode="quer" readonly />
               </div>
             </div>
+            <table v-if="geschossRows(r).length" class="grid gs">
+              <thead><tr><th>Baukörper</th><th>Geschoss</th><th>Art</th><th class="num">OK FFB</th><th class="num">Höhe</th><th class="num">Fläche m²</th><th>Vollgeschoss</th></tr></thead>
+              <tbody>
+                <tr v-for="(g, i) in geschossRows(r)" :key="i"><td>{{ g.body }}</td><td>{{ g.name }}</td><td>{{ g.art }}</td>
+                  <td class="num">{{ g.ffb }}</td><td class="num">{{ g.hoehe }}</td><td class="num">{{ g.flaeche }}</td><td>{{ g.vg }}</td></tr>
+              </tbody>
+            </table>
             <div class="res">
               <strong v-if="!r.res.verstoesse">Kein Verstoß in Variante {{ r.v.name }}</strong>
               <template v-else>
@@ -188,6 +217,8 @@ const setSec = (id: number) => (el: unknown) => { if (el) sections.set(id, el as
 .imgs { display: grid; grid-template-columns: 1fr 1fr; height: 300px; }
 .img3d { border-right: 1px solid var(--line); min-width: 0; }
 .imgsec { min-width: 0; }
+.gs { width: 100%; border-top: 1px solid var(--line); font-size: 11px; }
+.gs tbody tr { cursor: default; }
 .res { padding: 8px 10px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 3px; }
 .res ul { margin: 0; padding-left: 16px; font-size: 11px; }
 </style>

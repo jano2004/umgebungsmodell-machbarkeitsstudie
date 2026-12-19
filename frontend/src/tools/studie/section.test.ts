@@ -3,8 +3,8 @@ import type { Body } from '../../rules/engine'
 import { bodyProfile, cutInterval, cutRing, roofZ, sectionFrame } from './section'
 
 const body = (o: Partial<Body> = {}): Body => ({
-  id: 'A', name: 'A', typ: 'haupt', x: 0, y: 0, laenge: 12, breite: 10, drehung: 0, geschosse: 2,
-  geschosshoehen: [3, 3], lichte_eg: 2.5, lichte_og: 2.5, wandhoehe: null, nullhoehe: 100,
+  id: 'A', name: 'A', typ: 'haupt', x: 0, y: 0, laenge: 12, breite: 10, drehung: 0, 
+  geschossliste: [{ id: 'g1', name: '', art: 'voll', hoehe: 3, lichte: 2.5 }, { id: 'g2', name: '', art: 'voll', hoehe: 3, lichte: 2.5 }], wandhoehe: null, nullhoehe: 100,
   dach: { form: 'sattel', neigung: 45, first: 'laengs' }, ...o,
 })
 

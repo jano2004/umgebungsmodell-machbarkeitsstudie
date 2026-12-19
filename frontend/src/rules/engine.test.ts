@@ -8,8 +8,8 @@ const baurecht = (o: Partial<Baurecht> = {}): Baurecht => ({
   wandhoehe_max_nhn: null, firsthoehe_max_nhn: null, tiefe_satzung_faktor: null, baugrenzen: [], baulinien: [], sperrflaechen: [], ...o,
 })
 const body = (o: Partial<Body> = {}): Body => ({
-  id: 'A', name: 'Haus A', typ: 'haupt', x: 0, y: 0, laenge: 12, breite: 10, drehung: 0, geschosse: 2,
-  geschosshoehen: [3, 3, 3], lichte_eg: 2.5, lichte_og: 2.5, wandhoehe: null, nullhoehe: 100,
+  id: 'A', name: 'Haus A', typ: 'haupt', x: 0, y: 0, laenge: 12, breite: 10, drehung: 0, 
+  geschossliste: [{ id: 'g1', name: '', art: 'voll', hoehe: 3, lichte: 2.5 }, { id: 'g2', name: '', art: 'voll', hoehe: 3, lichte: 2.5 }], wandhoehe: null, nullhoehe: 100,
   dach: { form: 'flach', neigung: 0, first: 'laengs' }, ...o,
 })
 const big: [number, number][] = [[-100, -100], [100, -100], [100, 100], [-100, 100]]

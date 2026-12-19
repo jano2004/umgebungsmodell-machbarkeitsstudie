@@ -76,11 +76,18 @@ def build_pdf(d: dict) -> bytes:
                     ax.text(0.5, 0.5, "nicht verfügbar", ha="center", color="#777", fontsize=9, transform=ax.transAxes)
             y = 0.27
             vs = v.get("verstoesse", [])
+            gs = v.get("geschosse", [])
             fig.text(0.04, y, "Kein Verstoß" if not vs else (f"{len(vs)} Verstoß:" if len(vs) == 1 else f"{len(vs)} Verstöße:"), fontsize=10, weight="bold",
                      color="black" if not vs else RED, **FONT)
             y -= 0.03
             for t in vs[:9]:
-                fig.text(0.05, y, "– " + textwrap.shorten(t, 170), fontsize=8, color=RED, **FONT); y -= 0.022
+                fig.text(0.05, y, "– " + textwrap.shorten(t, 90 if gs else 170), fontsize=8, color=RED, **FONT); y -= 0.022
+            if gs:
+                gy = 0.27
+                fig.text(0.52, gy, "Geschosse", fontsize=10, weight="bold", **FONT)
+                gy -= 0.03
+                for t in gs[:10]:
+                    fig.text(0.53, gy, textwrap.shorten(t, 105), fontsize=7.5, **FONT); gy -= 0.02
             ng = v.get("nicht_geprueft", 0)
             if ng:
                 fig.text(0.04, max(y - 0.01, 0.06), f"{ng} Punkte nicht geprüft (siehe App, Reiter Baurecht).", fontsize=8, color="#b36200", **FONT)

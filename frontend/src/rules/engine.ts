@@ -6,6 +6,8 @@ import {
   add, convexIntersectionArea, cross, distToSeg, dot, inside, insideAny, len, mul, norm, open, type P,
   polygonInside, polygonsIntersect, rayHit, type Ring, sub,
 } from './geometry'
+import { baseFromStoreys, setback, staffelOf, staffelRect, type Storey, type StoreyMetrics, storeyMetrics, storeysOf } from './storeys'
+export type { Storey, StoreyKind, StoreyMetrics } from './storeys'
 
 // ------------------------------------------------------------------ Typen
 
@@ -19,10 +21,8 @@ export interface Body {
   x: number; y: number            // Mittelpunkt
   laenge: number; breite: number  // laenge entlang der lokalen x-Achse
   drehung: number                 // Grad, gegen den Uhrzeigersinn ab Ost
-  geschosse: number               // Vollgeschosse
-  geschosshoehen: number[]        // Rohbauhöhe je Geschoss, von unten
-  lichte_eg: number; lichte_og: number
-  wandhoehe: number | null        // null = aus Geschossen
+  geschossliste: Storey[]         // von unten nach oben (UG, EG, OGs, Staffel- oder Dachgeschoss)
+  wandhoehe: number | null        // Wandhöhe des ganzen Grundrisses über ±0,00; null = aus den Vollgeschossen
   nullhoehe: number               // ±0,00 in m ü. NHN
   dach: { form: RoofForm; neigung: number; first: 'laengs' | 'quer' }
 }
@@ -50,6 +50,7 @@ export interface RuleConfig {
   sonderfall_wohngebaeude: { aktiv: boolean; gebaeudeklassen?: number[]; max_geschosse?: number; tiefe?: number; absatz?: string; text?: string }
   dach: { voll_ab_grad: number; drittel_ab_grad: number; giebel_anteil: number; giebel_dreieck_ausser_betracht: { breite: number; hoehe: number } | null; absatz: string }
   grenzbebauung: { max_mittlere_wandhoehe: number; max_laenge_je_grenze: number; max_laenge_gesamt: number; absatz: string; typen: string[] }
+  vollgeschoss?: { lichte_min: number; anteil: number; anteil_text: string; oberirdisch_min: number; paragraf: string; paragraf_geschoss: string } | null
   ueberdeckung_winkel_grad: number
   oeffentliche_flaechen_bis_mitte: boolean
   hinweise: string[]
@@ -74,6 +75,8 @@ export interface WallResult {
   noetig: number           // erforderliche Tiefe
   vorhanden: number | null // verfügbare Tiefe (bis Grenze bzw. Mitte öffentl. Fläche)
   privilegiert: boolean    // Grenzbebauung ohne eigene Abstandsfläche
+  staffel: boolean         // zurückgesetzte Wand des Staffelgeschosses
+  oberkante: number        // Oberkante dieser Wand in m ü. NHN
   status: Status
   rechenweg: string[]
   flaeche: Ring            // Abstandsfläche (Rechteck vor der Wand)
@@ -84,6 +87,9 @@ export interface Finding { status: Status; text: string; bodies?: string[]; wall
 export interface BodyMetrics {
   id: string; grundflaeche: number; geschossflaeche: number; bri: number
   wandhoehe: number; wandhoehe_aus_geschossen: number; dachhoehe: number
+  wandhoehe_basis: number           // Wände des ganzen Grundrisses (ohne Staffel)
+  geschosse: StoreyMetrics[]
+  vollgeschosse: number; vollgeschosse_offen: number   // offen = nicht geprüft
   oberkante_wand: number; first: number
   gelaende_min: number | null; gelaende_max: number | null
   ueber_hoechstem: number | null; sockel: number | null
@@ -106,12 +112,25 @@ export interface Result {
 const r2 = (x: number) => Math.round(x * 100) / 100
 const fmt = (x: number, d = 2) => x.toLocaleString('de-DE', { minimumFractionDigits: d, maximumFractionDigits: d })
 
-export function wallHeightFromStoreys(b: Body): number {
-  return b.geschosshoehen.slice(0, b.geschosse).reduce((s, h) => s + h, 0)
-}
+export function wallHeightFromStoreys(b: Body): number { return baseFromStoreys(b) }
+/** Wandhöhe des ganzen Grundrisses über ±0,00 (ohne Staffelgeschoss) */
 export function wallHeight(b: Body): number { return b.wandhoehe ?? wallHeightFromStoreys(b) }
+/** Höhe der obersten Wand über ±0,00 (mit Staffelgeschoss) */
+export function totalWallHeight(b: Body): number { return wallHeight(b) + (staffelOf(b)?.hoehe ?? 0) }
 
-export function roofHeight(b: Body): number {
+/**
+ * Oberster Körper mit Wänden, auf dem das Dach sitzt: ohne Staffel der Körper selbst,
+ * mit Staffel ein gedachter Körper im Grundriss des Staffelgeschosses bis zu dessen Oberkante.
+ */
+export function topBody(b: Body): Body {
+  const r = staffelRect(b)
+  if (!r) return b
+  return { ...b, ...r, wandhoehe: totalWallHeight(b), geschossliste: storeysOf(b).filter(s => s.art !== 'staffel') }
+}
+
+/** Dachhöhe über der obersten Wand */
+export function roofHeight(b: Body): number { return roofHeightRaw(topBody(b)) }
+function roofHeightRaw(b: Body): number {
   const t = Math.tan((b.dach.neigung * Math.PI) / 180)
   const span = b.dach.first === 'laengs' ? b.breite : b.laenge
   switch (b.dach.form) {
@@ -174,92 +193,122 @@ export function evaluate(bodies: Body[], site: Site, br: Baurecht, cfg: RuleConf
 
   for (const b of bodies) {
     const c = corners(b)
-    const wh = wallHeight(b), dh = roofHeight(b)
-    const top = b.nullhoehe + wh
+    const tb = topBody(b), ct = corners(tb)
+    const whBase = wallHeight(b), whTop = totalWallHeight(b), dh = roofHeight(b)
+    const baseTop = b.nullhoehe + whBase, top = b.nullhoehe + whTop
     const terr = c.map(p => site.terrain(p[0], p[1]))
     const inner = sampleWall(c[0], c[2], 5).concat(sampleWall(c[1], c[3], 5)).map(p => site.terrain(p[0], p[1]))
     const allT = [...terr, ...inner].filter((z): z is number => z !== null)
     const gmin = allT.length ? Math.min(...allT) : null, gmax = allT.length ? Math.max(...allT) : null
+    const gmean = allT.length === terr.length + inner.length ? allT.reduce((s, z) => s + z, 0) / allT.length : null
     const gf = b.laenge * b.breite
-    const span = b.dach.first === 'laengs' ? b.breite : b.laenge, run = b.dach.first === 'laengs' ? b.laenge : b.breite
-    const roofVol = b.dach.form === 'flach' ? 0
-      : b.dach.form === 'walm' ? dh * span * (3 * Math.max(run, span) - span) / 6   // Walmdach, Pyramide bei quadratischem Grundriss
-        : gf * dh / 2
-    const voll = b.typ === 'haupt' ? b.geschosse : 0
+    const st = staffelOf(b)
+    const stArea = st ? tb.laenge * tb.breite : 0
+    const span = tb.dach.first === 'laengs' ? tb.breite : tb.laenge, run = tb.dach.first === 'laengs' ? tb.laenge : tb.breite
+    const roofVol = tb.dach.form === 'flach' ? 0
+      : tb.dach.form === 'walm' ? dh * span * (3 * Math.max(run, span) - span) / 6   // Walmdach, Pyramide bei quadratischem Grundriss
+        : tb.laenge * tb.breite * dh / 2
+    const ug = storeysOf(b).filter(s => s.art === 'unter').reduce((s, x) => s + x.hoehe, 0)
+    const sm = b.typ === 'haupt' ? storeyMetrics(b, whBase, cfg, gmean) : []
+    const vgSm = sm.filter(s => s.vollgeschoss)
     metrics.push({
-      id: b.id, grundflaeche: gf, geschossflaeche: gf * voll, bri: gf * wh + roofVol,
-      wandhoehe: wh, wandhoehe_aus_geschossen: wallHeightFromStoreys(b), dachhoehe: dh,
+      id: b.id, grundflaeche: gf,
+      geschossflaeche: b.typ === 'haupt' ? vgSm.reduce((s, x) => s + x.flaeche, 0) : 0,
+      bri: gf * (whBase + ug) + stArea * (st?.hoehe ?? 0) + roofVol,
+      wandhoehe: whTop, wandhoehe_aus_geschossen: wallHeightFromStoreys(b) + (st?.hoehe ?? 0), dachhoehe: dh,
+      wandhoehe_basis: whBase,
+      geschosse: sm, vollgeschosse: vgSm.length, vollgeschosse_offen: sm.filter(s => s.vollgeschoss === null).length,
       oberkante_wand: top, first: top + dh,
       gelaende_min: gmin, gelaende_max: gmax,
       ueber_hoechstem: gmax !== null ? b.nullhoehe - gmax : null, sockel: gmin !== null ? b.nullhoehe - gmin : null,
     })
 
     const privTypes = cfg.grenzbebauung.typen
+    // oberirdische Geschosse (für den Sonderfall Wohngebäude): ohne Kellergeschosse
+    const oberirdisch = b.typ === 'haupt' ? sm.filter(s => s.art !== 'unter' || s.vollgeschoss).length : 1
     for (let i = 0; i < 4; i++) {
       const a = c[i], e = c[(i + 1) % 4]
       const dir = norm(sub(e, a)), n: P = [dir[1], -dir[0]]   // nach außen (Polygon gegen Uhrzeigersinn)
       const L = len(sub(e, a))
-      const role = wallRole(b, i)
-      const rech: string[] = []
-      // mittlere Wandhöhe über vorhandenem Gelände
+      const r = setback(b, i)
+      const sw = st && r > 0.005          // Staffelwand zurückgesetzt: eigene Abstandsfläche
       const pts = sampleWall(a, e, 11)
       const tz = pts.map(p => site.terrain(p[0], p[1]))
-      let status: Status = 'ok'
-      let hw = NaN
-      const wallTop = role === 'pult_hoch' ? top + dh : top
-      if (tz.some(z => z === null)) {
-        status = 'nicht_geprueft'; rech.push('Gelände unter der Wand nicht vollständig bekannt.')
-      } else {
-        const mean = (tz as number[]).reduce((s, z) => s + z, 0) / tz.length
-        hw = wallTop - mean
-        rech.push(`Oberkante Wand ${fmt(wallTop)} − mittleres Gelände ${fmt(mean)} = Wandhöhe ${fmt(hw)} m`)
-      }
-      // Dachanteil
-      let roofAdd = 0
-      const p = b.dach.neigung
-      if (role === 'traufe' || role === 'walm' || role === 'pult_tief') {
-        const part = p > cfg.dach.voll_ab_grad ? 1 : p > cfg.dach.drittel_ab_grad ? 1 / 3 : 0
-        roofAdd = dh * part
-        rech.push(part === 0 ? `Dachneigung ${fmt(p, 0)}° bis ${cfg.dach.drittel_ab_grad}°: Dach zählt nicht`
-          : `Dachneigung ${fmt(p, 0)}°: Dachhöhe ${fmt(dh)} m × ${part === 1 ? '1' : '1/3'} = ${fmt(roofAdd)} m`)
-      } else if (role === 'giebel') {
-        const gw = b.dach.first === 'laengs' ? b.breite : b.laenge
-        const gh = dh
-        const ex = cfg.dach.giebel_dreieck_ausser_betracht
-        if (p > cfg.dach.voll_ab_grad && b.dach.form === 'sattel') {
-          roofAdd = gh; rech.push(`Giebel, beide Dachseiten über ${cfg.dach.voll_ab_grad}°: voll ${fmt(gh)} m`)
-        } else if (ex && gw <= ex.breite && gh <= ex.hoehe) {
-          rech.push(`Giebeldreieck ${fmt(gw)} × ${fmt(gh)} m bleibt außer Betracht`)
-        } else {
-          roofAdd = gh * cfg.dach.giebel_anteil
-          rech.push(`Giebelfläche Höhe ${fmt(gh)} m × 1/3 = ${fmt(roofAdd)} m`)
-        }
-      }
-      const h = hw + roofAdd
-      if (!Number.isNaN(h)) rech.push(`H = ${fmt(hw)} + ${fmt(roofAdd)} = ${fmt(h)} m`)
+      const mean = tz.some(z => z === null) ? null : (tz as number[]).reduce((s, z) => s + z, 0) / tz.length
 
-      // Grenzbebauung (Garagen u. ä.)
-      const privileged = privTypes.includes(b.typ) && !Number.isNaN(hw) && hw + (role === 'giebel' ? 0 : 0) <= cfg.grenzbebauung.max_mittlere_wandhoehe
-      // erforderliche Tiefe
-      let need = 0
-      if (privileged) {
-        rech.push(`Mittlere Wandhöhe ≤ ${fmt(cfg.grenzbebauung.max_mittlere_wandhoehe)} m: ohne eigene Abstandsfläche zulässig (${cfg.paragraf} ${cfg.grenzbebauung.absatz}), Längen werden geprüft`)
-      } else if (Number.isNaN(h)) {
-        need = cfg.mindesttiefe
-      } else {
+      // H und Tiefe einer Wand; roofBody: Körper, dessen Dach an dieser Wand zählt (null = kein Dach)
+      const wallH = (wallTopBase: number, roofBody: Body | null, roofIdx: number, rech: string[]) => {
+        let status: Status = 'ok'
+        let hw = NaN
+        const role = roofBody ? wallRole(roofBody, roofIdx) : 'flach'
+        const rdh = roofBody ? roofHeightRaw(roofBody) : 0
+        const wallTop = role === 'pult_hoch' ? wallTopBase + rdh : wallTopBase
+        if (mean === null) {
+          status = 'nicht_geprueft'; rech.push('Gelände unter der Wand nicht vollständig bekannt.')
+        } else {
+          hw = wallTop - mean
+          rech.push(`Oberkante Wand ${fmt(wallTop)} − mittleres Gelände ${fmt(mean)} = Wandhöhe ${fmt(hw)} m`)
+        }
+        let roofAdd = 0
+        if (roofBody) {
+          const p = roofBody.dach.neigung
+          if (role === 'traufe' || role === 'walm' || role === 'pult_tief') {
+            const part = p > cfg.dach.voll_ab_grad ? 1 : p > cfg.dach.drittel_ab_grad ? 1 / 3 : 0
+            roofAdd = rdh * part
+            rech.push(part === 0 ? `Dachneigung ${fmt(p, 0)}° bis ${cfg.dach.drittel_ab_grad}°: Dach zählt nicht`
+              : `Dachneigung ${fmt(p, 0)}°: Dachhöhe ${fmt(rdh)} m × ${part === 1 ? '1' : '1/3'} = ${fmt(roofAdd)} m`)
+          } else if (role === 'giebel') {
+            const gw = roofBody.dach.first === 'laengs' ? roofBody.breite : roofBody.laenge
+            const gh = rdh
+            const ex = cfg.dach.giebel_dreieck_ausser_betracht
+            if (p > cfg.dach.voll_ab_grad && roofBody.dach.form === 'sattel') {
+              roofAdd = gh; rech.push(`Giebel, beide Dachseiten über ${cfg.dach.voll_ab_grad}°: voll ${fmt(gh)} m`)
+            } else if (ex && gw <= ex.breite && gh <= ex.hoehe) {
+              rech.push(`Giebeldreieck ${fmt(gw)} × ${fmt(gh)} m bleibt außer Betracht`)
+            } else {
+              roofAdd = gh * cfg.dach.giebel_anteil
+              rech.push(`Giebelfläche Höhe ${fmt(gh)} m × 1/3 = ${fmt(roofAdd)} m`)
+            }
+          }
+        }
+        const h = hw + roofAdd
+        if (!Number.isNaN(h)) rech.push(`H = ${fmt(hw)} + ${fmt(roofAdd)} = ${fmt(h)} m`)
+        return { status, hw, h, roofAdd, wallTop }
+      }
+      const needFor = (h: number, privileged: boolean, rech: string[]): { need: number; ungeprueft: boolean } => {
+        if (privileged) {
+          rech.push(`Mittlere Wandhöhe ≤ ${fmt(cfg.grenzbebauung.max_mittlere_wandhoehe)} m: ohne eigene Abstandsfläche zulässig (${cfg.paragraf} ${cfg.grenzbebauung.absatz}), Längen werden geprüft`)
+          return { need: 0, ungeprueft: false }
+        }
+        if (Number.isNaN(h)) return { need: cfg.mindesttiefe, ungeprueft: false }
         const sf = cfg.sonderfall_wohngebaeude
         if (sf.aktiv && br.wohngebaeude && br.gebaeudeklasse !== null && sf.gebaeudeklassen!.includes(br.gebaeudeklasse)
-          && b.typ === 'haupt' && b.geschosse <= sf.max_geschosse! && !br.tiefe_satzung_faktor) {
-          need = sf.tiefe!
-          rech.push(`${sf.text} (${cfg.paragraf} ${sf.absatz}): T = ${fmt(need)} m`)
-        } else if (factor === null) {
-          status = 'nicht_geprueft'; need = cfg.mindesttiefe
-          rech.push(`${cfg.faktor[br.gebietstyp]?.text ?? 'Kein Faktor hinterlegt'}: nicht geprüft`)
-        } else {
-          need = requiredDepth(h, factor, cfg.mindesttiefe)
-          rech.push(`T = max(${fmt(cfg.mindesttiefe)}; ${fmt(factor, 2)} × ${fmt(h)}) = ${fmt(need)} m (${fQuelle})`)
+          && b.typ === 'haupt' && oberirdisch <= sf.max_geschosse! && !br.tiefe_satzung_faktor) {
+          rech.push(`${sf.text} (${cfg.paragraf} ${sf.absatz}): T = ${fmt(sf.tiefe!)} m`)
+          return { need: sf.tiefe!, ungeprueft: false }
         }
+        if (factor === null) {
+          rech.push(`${cfg.faktor[br.gebietstyp]?.text ?? 'Kein Faktor hinterlegt'}: nicht geprüft`)
+          return { need: cfg.mindesttiefe, ungeprueft: true }
+        }
+        const need = requiredDepth(h, factor, cfg.mindesttiefe)
+        rech.push(`T = max(${fmt(cfg.mindesttiefe)}; ${fmt(factor, 2)} × ${fmt(h)}) = ${fmt(need)} m (${fQuelle})`)
+        return { need, ungeprueft: false }
       }
+
+      // ---- Außenwand des ganzen Grundrisses
+      const rech: string[] = []
+      let roofB: Body | null = b, roofI = i, wTop = baseTop
+      if (st) {
+        if (sw) { roofB = null; wTop = baseTop; rech.push(`Staffelgeschoss ${fmt(r)} m zurückgesetzt: Wand bis Oberkante ${fmt(baseTop)}, eigene Zeile für die Staffelwand`) }
+        else { roofB = tb; wTop = top; rech.push('Staffelgeschoss bündig: Wand reicht bis zur Oberkante des Staffelgeschosses') }
+      }
+      const w1 = wallH(wTop, roofB, roofI, rech)
+      let status: Status = w1.status
+      const privileged = privTypes.includes(b.typ) && !Number.isNaN(w1.hw) && w1.hw <= cfg.grenzbebauung.max_mittlere_wandhoehe
+      const nf = needFor(w1.h, privileged, rech)
+      if (nf.ungeprueft) status = 'nicht_geprueft'
+      const need = nf.need
 
       // verfügbare Tiefe bis zur Grenze, bei öffentlichen Flächen bis zu deren Mitte
       let avail: number | null = null
@@ -294,14 +343,38 @@ export function evaluate(bodies: Body[], site: Site, br: Baurecht, cfg: RuleConf
           status = 'nicht_geprueft'; rech.push('Nutzung der Nachbarfläche unbekannt (öffentliche Fläche?): nicht geprüft')
         }
       }
-
-      if (status === 'ok' && !privileged && avail !== null && avail + 0.005 < need) status = 'verstoss'
-      if (!cfg.abgeglichen && status === 'ok') { status = 'nicht_geprueft'; rech.push(`Regeln ${cfg.name} nicht mit dem Gesetzestext abgeglichen.`) }
-
+      const finish = (st0: Status, priv: boolean, nd: number, av: number | null, rw: string[]): Status => {
+        let s = st0
+        if (s === 'ok' && !priv && av !== null && av + 0.005 < nd) s = 'verstoss'
+        if (!cfg.abgeglichen && s === 'ok') { s = 'nicht_geprueft'; rw.push(`Regeln ${cfg.name} nicht mit dem Gesetzestext abgeglichen.`) }
+        return s
+      }
+      status = finish(status, privileged, need, avail, rech)
       const depth = privileged ? 0 : need
-      const fl: Ring = [a, e, add(e, mul(n, depth)), add(a, mul(n, depth))]
-      walls.push({ body: b.id, wall: i, richtung: direction(n), laenge: L, a, b: e, normal: n, hw, dachanteil: roofAdd,
-        h, noetig: depth, vorhanden: avail, privilegiert: privileged, status, rechenweg: rech, flaeche: fl })
+      walls.push({ body: b.id, wall: i, richtung: direction(n), laenge: L, a, b: e, normal: n, hw: w1.hw, dachanteil: w1.roofAdd,
+        h: w1.h, noetig: depth, vorhanden: avail, privilegiert: privileged, staffel: false, oberkante: w1.wallTop, status, rechenweg: rech,
+        flaeche: [a, e, add(e, mul(n, depth)), add(a, mul(n, depth))] })
+
+      // ---- zurückgesetzte Wand des Staffelgeschosses
+      if (sw) {
+        const sa = ct[i], se = ct[(i + 1) % 4]
+        const r2r: string[] = [`Wand des Staffelgeschosses, ${fmt(r)} m hinter der Außenwand. H ab Geländeoberfläche vor der Außenwand.`]
+        const w2 = wallH(top, tb, i, r2r)
+        let s2: Status = w2.status
+        const nf2 = needFor(w2.h, false, r2r)
+        if (nf2.ungeprueft) s2 = 'nicht_geprueft'
+        let av2: number | null = null
+        if (avail === null) { if (!site.parcel) s2 = 'nicht_geprueft' }
+        else { av2 = avail + r; r2r.push(`Verfügbar: ${fmt(avail)} + Rücksprung ${fmt(r)} = ${fmt(av2)} m`) }
+        if (status === 'nicht_geprueft' && rech.some(t => t.startsWith('Nutzung der Nachbarfläche')) && av2 !== null && av2 < nf2.need) {
+          s2 = 'nicht_geprueft'; r2r.push('Nutzung der Nachbarfläche unbekannt (öffentliche Fläche?): nicht geprüft')
+        }
+        s2 = finish(s2, false, nf2.need, av2, r2r)
+        const L2 = len(sub(se, sa))
+        walls.push({ body: b.id, wall: i + 4, richtung: `${direction(n)} SG`, laenge: L2, a: sa, b: se, normal: n, hw: w2.hw, dachanteil: w2.roofAdd,
+          h: w2.h, noetig: nf2.need, vorhanden: av2, privilegiert: false, staffel: true, oberkante: w2.wallTop, status: s2, rechenweg: r2r,
+          flaeche: [sa, se, add(se, mul(n, nf2.need)), add(sa, mul(n, nf2.need))] })
+      }
     }
   }
 
@@ -337,7 +410,7 @@ export function evaluate(bodies: Body[], site: Site, br: Baurecht, cfg: RuleConf
   for (const w of walls) {
     if (w.noetig <= 0) continue
     for (const b of bodies) {
-      if (b.id === w.body || cfg.grenzbebauung.typen.includes(b.typ) && wallHeight(b) <= cfg.grenzbebauung.max_mittlere_wandhoehe) continue
+      if (b.id === w.body || cfg.grenzbebauung.typen.includes(b.typ) && totalWallHeight(b) <= cfg.grenzbebauung.max_mittlere_wandhoehe) continue
       const ov = convexIntersectionArea(w.flaeche, corners(b))
       if (ov > 0.01) {
         w.status = 'verstoss'
@@ -406,9 +479,15 @@ export function evaluate(bodies: Body[], site: Site, br: Baurecht, cfg: RuleConf
   check('GRZ', mass.grz, br.grz_max)
   check('GRZ mit Nebenanlagen', mass.grz_neben, br.grz_max === null ? null : Math.min(0.8, br.grz_max * 1.5))
   check('GFZ', mass.gfz, br.gfz_max)
-  const maxG = Math.max(0, ...bodies.filter(b => b.typ === 'haupt').map(b => b.geschosse))
+  for (const m of haupt) for (const g of m.geschosse) if (g.vollgeschoss === null && g.art !== 'voll')
+    findings.push({ status: 'nicht_geprueft', bodies: [m.id], text: `${name(m.id)}, ${g.name}: Vollgeschoss nicht geprüft. ${g.rechenweg.join(' ')}`.trim() })
   if (br.vollgeschosse_max === null) findings.push({ status: 'nicht_geprueft', text: 'Vollgeschosse: zulässige Zahl nicht eingetragen, nicht geprüft.' })
-  else if (maxG > br.vollgeschosse_max) findings.push({ status: 'verstoss', text: `${maxG} Vollgeschosse, zulässig ${br.vollgeschosse_max}.` })
+  else for (const m of haupt) {
+    if (m.vollgeschosse > br.vollgeschosse_max)
+      findings.push({ status: 'verstoss', bodies: [m.id], text: `${name(m.id)}: ${m.vollgeschosse} Vollgeschosse, zulässig ${br.vollgeschosse_max}.` })
+    else if (m.vollgeschosse_offen && m.vollgeschosse + m.vollgeschosse_offen > br.vollgeschosse_max)
+      findings.push({ status: 'nicht_geprueft', bodies: [m.id], text: `${name(m.id)}: Zahl der Vollgeschosse nicht sicher (${m.vollgeschosse} bis ${m.vollgeschosse + m.vollgeschosse_offen}), zulässig ${br.vollgeschosse_max}.` })
+  }
   const hm = (label: string, val: (m: BodyMetrics) => number, max: number | null) => {
     if (max === null) { findings.push({ status: 'nicht_geprueft', text: `${label}: nicht eingetragen, nicht geprüft.` }); return }
     for (const m of haupt) if (val(m) > max + 0.005)

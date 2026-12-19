@@ -1,7 +1,8 @@
 // Geometrie für den Schnitt: Schnittlinie, Schnitt durch Baukörper, Nachbargebäude und Gelände.
 // Lokale Koordinaten x Ost, y Nord in m, Höhen in m ü. NHN.
 import type { P, Ring } from '../../rules/geometry'
-import { type Body, roofHeight, wallHeight } from '../../rules/engine'
+import { type Body, roofHeight, topBody, wallHeight } from '../../rules/engine'
+import { staffelOf } from '../../rules/storeys'
 
 export type SectionMode = 'quer' | 'laengs' | 'N' | 'O' | 'S' | 'W'
 export interface Frame { o: P; d: P; mode: SectionMode; titel: string }
@@ -31,8 +32,12 @@ function local(b: Body) {
   return { ux: [Math.cos(a), Math.sin(a)] as P, uy: [-Math.sin(a), Math.cos(a)] as P, hx: b.laenge / 2, hy: b.breite / 2 }
 }
 
-/** Oberkante (Wand bzw. Dach) des Körpers an einem Punkt, null außerhalb */
+/** Oberkante (Wand bzw. Dach) des Körpers an einem Punkt, null außerhalb; mit Staffelgeschoss gestuft */
 export function roofZ(b: Body, p: P): number | null {
+  if (!staffelOf(b)) return roofZRaw(b, p)
+  return roofZRaw(topBody(b), p) ?? roofZRaw({ ...b, dach: { ...b.dach, form: 'flach' } }, p)
+}
+function roofZRaw(b: Body, p: P): number | null {
   const { ux, uy, hx, hy } = local(b)
   const dx = p[0] - b.x, dy = p[1] - b.y
   const u = dx * ux[0] + dy * ux[1], v = dx * uy[0] + dy * uy[1]
@@ -71,8 +76,13 @@ export function bodyProfile(b: Body, f: Frame): { s0: number; s1: number; top: [
   const n = Math.max(2, Math.ceil((s1 - s0) / 0.25))
   const top: [number, number][] = []
   const eps = 1e-4
-  for (let i = 0; i <= n; i++) {
-    const s = s0 + (s1 - s0) * i / n
+  const ss = Array.from({ length: n + 1 }, (_, i) => s0 + (s1 - s0) * i / n)
+  // Kanten des Staffelgeschosses als senkrechte Stufe
+  const ti = staffelOf(b) ? cutInterval(topBody(b), f) : null
+  if (ti) for (const t of ti) ss.push(t - 2e-3, t + 2e-3)
+  ss.sort((x, y) => x - y)
+  for (const s of ss) {
+    if (s < s0 || s > s1) continue
     const z = roofZ(b, at(f, Math.min(s1 - eps, Math.max(s0 + eps, s))))
     if (z !== null) top.push([s, z])
   }

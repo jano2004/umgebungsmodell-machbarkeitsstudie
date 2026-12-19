@@ -7,6 +7,7 @@ import type { Project } from '../../api/client'
 import { area, type P, type Ring } from '../../rules/geometry'
 import type { Baurecht, Body, BodyType, Site } from '../../rules/engine'
 import { corners } from '../../rules/engine'
+import { sid } from '../../rules/storeys'
 
 export type Terrain = (x: number, y: number) => number | null
 
@@ -71,9 +72,10 @@ export function newBody(typ: BodyType, at: P, existing: Body[], gs: Geschoss, te
     name: `${TYP_LABEL[typ]} ${n}`,
     typ, x: Math.round(at[0] * 10) / 10, y: Math.round(at[1] * 10) / 10,
     laenge: haupt ? 12 : typ === 'nebenanlage' ? 3 : 6, breite: haupt ? 10 : typ === 'nebenanlage' ? 3 : 3,
-    drehung: 0, geschosse: haupt ? 2 : 1,
-    geschosshoehen: haupt ? [gs.eg, gs.og, gs.og, gs.og, gs.og, gs.og] : [2.8],
-    lichte_eg: gs.lichte, lichte_og: gs.lichte,
+    drehung: 0,
+    geschossliste: haupt
+      ? [{ id: sid(), name: '', art: 'voll', hoehe: gs.eg, lichte: gs.lichte }, { id: sid(), name: '', art: 'voll', hoehe: gs.og, lichte: gs.lichte }]
+      : [{ id: sid(), name: '', art: 'voll', hoehe: 2.8, lichte: 2.5 }],
     wandhoehe: haupt ? null : typ === 'nebenanlage' ? 2.5 : 2.8,
     nullhoehe: 0,
     dach: { form: 'flach', neigung: haupt ? 35 : 0, first: 'laengs' },

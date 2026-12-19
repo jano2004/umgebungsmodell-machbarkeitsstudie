@@ -6,10 +6,11 @@
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
 import type { Scene } from '../../stores/umgebung'
 import type { Body, Result } from '../../rules/engine'
-import { wallHeight } from '../../rules/engine'
+import { roofHeight, topBody, totalWallHeight, wallHeight } from '../../rules/engine'
+import { staffelOf, storeyName, underDepth } from '../../rules/storeys'
 import type { P } from '../../rules/geometry'
 import type { Terrain } from './site'
-import { at, bodyProfile, cutRing, type Frame, MODE_LABEL, sectionFrame, type SectionMode } from './section'
+import { at, bodyProfile, cutInterval, cutRing, type Frame, MODE_LABEL, sectionFrame, type SectionMode } from './section'
 
 const props = withDefaults(defineProps<{
   scene: Scene
@@ -63,7 +64,7 @@ const model = computed(() => {
   const grenzen: number[] = []
   const own = props.scene.flurstuecke.find(x => x.eigen)
   if (own) for (const r of own.ring) for (const [a, b] of cutRing(r, f)) grenzen.push(a, b)
-  const zs = [...ter.map(t => t[1]), ...cuts.flatMap(c => [...c.p.top.map(t => t[1]), c.b.nullhoehe]), ...nb.map(n => n.fi)]
+  const zs = [...ter.map(t => t[1]), ...cuts.flatMap(c => [...c.p.top.map(t => t[1]), c.b.nullhoehe - underDepth(c.b)]), ...nb.map(n => n.fi)]
   const zmin = (zs.length ? Math.min(...zs) : 0) - 2, zmax = (zs.length ? Math.max(...zs) : 10) + 3
   return { f, cuts, ter, nb, grenzen: grenzen.filter(s => s > s0 && s < s1), s0, s1, zmin, zmax, violBodies }
 })
@@ -89,26 +90,41 @@ const paths = computed(() => {
   })
   const bodies = m.cuts.map(({ b, p }) => {
     const tz = (s: number) => props.terrain(...at(m.f, s)) ?? b.nullhoehe
-    const zb = b.nullhoehe
-    const d = `M${X(p.s0)},${Y(zb)}` + p.top.map(([s, z]) => `L${X(s).toFixed(1)},${Y(z).toFixed(1)}`).join('') + `L${X(p.s1)},${Y(zb)}Z`
+    const zb = b.nullhoehe, zu = zb - underDepth(b)
+    const d = `M${X(p.s0)},${Y(zu)}` + p.top.map(([s, z]) => `L${X(s).toFixed(1)},${Y(z).toFixed(1)}`).join('') + `L${X(p.s1)},${Y(zu)}Z`
     // Sockel bzw. Keller bis zum Gelände
     const sockel = [p.s0, p.s1].map(s => ({ x: X(s), y1: Y(zb), y2: Y(tz(s)) }))
-    // Geschosse
-    const floors: { y: number; lichte: number; label: string; ly: number }[] = []
+    // Geschosse mit Bezeichnung und OK FFB
+    const floors: { y: number; lichte: number | null; label: string; ly: number; x0: number; x1: number; line: boolean }[] = []
     if (b.typ === 'haupt') {
-      let z = zb
-      const n = b.geschosse
-      for (let i = 0; i < n; i++) {
-        const gh = b.geschosshoehen[i] ?? b.geschosshoehen[b.geschosshoehen.length - 1]
-        const li = i === 0 ? b.lichte_eg : b.lichte_og
-        floors.push({ y: Y(z + gh), lichte: Y(z + li), label: `${i === 0 ? 'EG' : `${i}. OG`} ${de(gh)} · l. ${de(li)}`, ly: Y(z + gh / 2) })
-        z += gh
-      }
+      const list = b.geschossliste, ti = staffelOf(b) ? cutInterval(topBody(b), m.f) : null
+      let z = zu
+      const base = zb + wallHeight(b)
+      const kote = (v: number) => (Math.abs(v) < 0.005 ? '±0,00' : (v > 0 ? '+' : '−') + de(Math.abs(v)))
+      list.forEach((g, i) => {
+        const nm = storeyName(list, i)
+        if (g.art === 'dach') {
+          const dh = roofHeight(b)
+          if (dh > 0.3) floors.push({ y: Y(base), lichte: null, label: `${nm} OK FFB ${kote(base - zb)}`, ly: Y(base + Math.min(1.2, dh / 3)), x0: X(p.s0), x1: X(p.s1), line: false })
+          return
+        }
+        const fz = g.art === 'staffel' ? base : z
+        const x0 = g.art === 'staffel' ? (ti ? X(ti[0]) : X(p.s0)) : X(p.s0), x1 = g.art === 'staffel' ? (ti ? X(ti[1]) : X(p.s1)) : X(p.s1)
+        if (g.art === 'staffel' && !ti) return
+        floors.push({ y: Y(fz + g.hoehe), lichte: Y(fz + g.lichte), label: `${nm} OK FFB ${kote(fz - zb)} · ${de(g.hoehe)} · l. ${de(g.lichte)}`,
+          ly: Y(fz + g.hoehe / 2), x0, x1, line: b.wandhoehe === null })
+        if (g.art !== 'staffel') z += g.hoehe
+      })
+      // oberste Linie ist die Kontur des Körpers
+      const lastWall = [...floors].reverse().find(f => f.lichte !== null)
+      if (lastWall) lastWall.line = false
+      // ±0,00 über einem Untergeschoss als Decke zeigen
+      if (zu < zb) floors.push({ y: Y(zb), lichte: null, label: '', ly: 0, x0: X(p.s0), x1: X(p.s1), line: true })
     }
     const isSel = b.id === props.selected
     return { b, p, d, sockel, floors, isSel, viol: m.violBodies.has(b.id), x0: X(p.s0), x1: X(p.s1), yNull: Y(zb),
-      yTop: Y(zb + wallHeight(b)), yFirst: Math.min(...p.top.map(t => Y(t[1]))), k,
-      ok: zb + wallHeight(b), first: Math.max(...p.top.map(t => t[1])) }
+      yTop: Y(zb + totalWallHeight(b)), yFirst: Math.min(...p.top.map(t => Y(t[1]))), k,
+      ok: zb + totalWallHeight(b), first: Math.max(...p.top.map(t => t[1])) }
   })
   return { terLine, terFill, nb, bodies }
 })
@@ -118,15 +134,18 @@ const dims = computed(() => {
   const out: { x: number; y1: number; y2: number; hx: number; tx: number; ty: number; label: string; tlabel: string; color: string; side: number }[] = []
   const m = model.value, { X, Y } = view.value
   const cut = m.cuts.find(c => c.b.id === props.selected); if (!cut || !props.result) return out
-  const b = cut.b, top = b.nullhoehe + wallHeight(b)
+  const b = cut.b, ti = staffelOf(b) ? cutInterval(topBody(b), m.f) : null
   for (const w of props.result.walls.filter(x => x.body === b.id)) {
     const dd = w.normal[0] * m.f.d[0] + w.normal[1] * m.f.d[1]
     if (Math.abs(dd) < 0.7) continue
-    const side = Math.sign(dd), s = side > 0 ? cut.p.s1 : cut.p.s0
+    if (w.staffel && !ti) continue
+    const side = Math.sign(dd)
+    const s = w.staffel ? (side > 0 ? ti![1] : ti![0]) : side > 0 ? cut.p.s1 : cut.p.s0
+    const top = w.oberkante
     const zt = props.terrain(...at(m.f, s)) ?? b.nullhoehe
     const color = w.status === 'verstoss' ? C.v : w.status === 'nicht_geprueft' ? C.p : C.ok
     const base = top - w.hw
-    out.push({ x: X(s), side, hx: X(s + side * 1.2), y1: Y(base), y2: Y(base + w.h), label: w.privilegiert ? `H ${de(w.h)} · Grenzbebauung` : `H ${de(w.h)}`,
+    out.push({ x: X(s), side, hx: X(s + side * (w.staffel ? 0.6 : 1.2)), y1: Y(base), y2: Y(base + w.h), label: w.privilegiert ? `H ${de(w.h)} · Grenzbebauung` : `H${w.staffel ? ' SG' : ''} ${de(w.h)}`,
       tx: X(s + side * (w.noetig / Math.abs(dd))), ty: Y(zt), tlabel: w.noetig > 0 ? `T ${de(w.noetig)}` : '', color })
   }
   return out
@@ -227,9 +246,9 @@ const MODES: SectionMode[] = ['quer', 'laengs', 'N', 'O', 'S', 'W']
           <path :d="c.d" :fill="c.isSel ? '#fff' : '#fafafa'" :stroke="c.viol ? C.v : '#000'" :stroke-width="c.isSel ? 2.4 : 1.6"
                 :style="{ cursor: readonly ? 'default' : 'ew-resize' }" @pointerdown="down($event, c.b, 'move')" />
           <template v-for="(fl, i) in c.floors" :key="i">
-            <line v-if="i < c.floors.length - 1 || c.b.wandhoehe !== null" :x1="c.x0" :x2="c.x1" :y1="fl.y" :y2="fl.y" stroke="#000" stroke-width="0.9" pointer-events="none" />
-            <line :x1="c.x0 + 2" :x2="c.x1 - 2" :y1="fl.lichte" :y2="fl.lichte" stroke="#888" stroke-width="0.7" stroke-dasharray="4 3" pointer-events="none" />
-            <text v-if="c.isSel && c.x1 - c.x0 > 90" :x="c.x0 + 5" :y="fl.ly + 3" font-size="9" fill="#333" pointer-events="none">{{ fl.label }}</text>
+            <line v-if="fl.line" :x1="fl.x0" :x2="fl.x1" :y1="fl.y" :y2="fl.y" stroke="#000" stroke-width="0.9" pointer-events="none" />
+            <line v-if="fl.lichte !== null" :x1="fl.x0 + 2" :x2="fl.x1 - 2" :y1="fl.lichte" :y2="fl.lichte" stroke="#888" stroke-width="0.7" stroke-dasharray="4 3" pointer-events="none" />
+            <text v-if="fl.label && c.isSel && fl.x1 - fl.x0 > 90" :x="fl.x0 + 5" :y="fl.ly + 3" font-size="9" fill="#333" pointer-events="none">{{ fl.label }}</text>
           </template>
           <g v-if="c.isSel">
             <!-- ±0,00 -->

@@ -8,23 +8,59 @@
   "abgleich_hinweis": "Werte am 18.12.2026 mit der amtlichen Fassung verglichen, siehe docs/abstandsflaechen-abgleich.md",
   "mindesttiefe": 3.0,
   "faktor": {
-    "regel": { "f": 0.4, "absatz": "Abs. 5 Satz 1" },
-    "gewerbe_industrie": { "f": 0.2, "absatz": "Abs. 5 Satz 2" },
-    "kerngebiet": { "f": 0.25, "absatz": "Abs. 5 Satz 2" },
-    "urbanes_gebiet": { "f": 0.4, "absatz": "Abs. 5" }
+    "regel": {
+      "f": 0.4,
+      "absatz": "Abs. 5 Satz 1"
+    },
+    "gewerbe_industrie": {
+      "f": 0.2,
+      "absatz": "Abs. 5 Satz 2"
+    },
+    "kerngebiet": {
+      "f": 0.25,
+      "absatz": "Abs. 5 Satz 2"
+    },
+    "urbanes_gebiet": {
+      "f": 0.4,
+      "absatz": "Abs. 5"
+    }
   },
-  "oeffentlich_kern_urban": { "f": 0.2, "gebiete": ["kerngebiet", "urbanes_gebiet"], "absatz": "Abs. 5" },
+  "oeffentlich_kern_urban": {
+    "f": 0.2,
+    "gebiete": [
+      "kerngebiet",
+      "urbanes_gebiet"
+    ],
+    "absatz": "Abs. 5"
+  },
   "sonderfall_wohngebaeude": {
-    "aktiv": true, "gebaeudeklassen": [1, 2], "max_geschosse": 3, "tiefe": 3.0, "absatz": "Abs. 5 Satz 3",
+    "aktiv": true,
+    "gebaeudeklassen": [
+      1,
+      2
+    ],
+    "max_geschosse": 3,
+    "tiefe": 3.0,
+    "absatz": "Abs. 5 Satz 3",
     "text": "Wohngebäude der Gebäudeklassen 1 und 2 mit höchstens drei oberirdischen Geschossen: 3 m"
   },
   "dach": {
-    "voll_ab_grad": 70, "drittel_ab_grad": 45, "giebel_anteil": 0.3333333333, "giebel_dreieck_ausser_betracht": null,
+    "voll_ab_grad": 70,
+    "drittel_ab_grad": 45,
+    "giebel_anteil": 0.3333333333,
+    "giebel_dreieck_ausser_betracht": null,
     "absatz": "Abs. 4"
   },
   "grenzbebauung": {
-    "max_mittlere_wandhoehe": 3.0, "max_laenge_je_grenze": 9.0, "max_laenge_gesamt": 18.0, "absatz": "Abs. 8",
-    "typen": ["garage", "carport", "nebenanlage"]
+    "max_mittlere_wandhoehe": 3.0,
+    "max_laenge_je_grenze": 9.0,
+    "max_laenge_gesamt": 18.0,
+    "absatz": "Abs. 8",
+    "typen": [
+      "garage",
+      "carport",
+      "nebenanlage"
+    ]
   },
   "ueberdeckung_winkel_grad": 75,
   "oeffentliche_flaechen_bis_mitte": true,
@@ -32,5 +68,14 @@
     "Satzungen nach § 89 oder Bebauungspläne mit abweichenden Tiefen gehen vor (Abs. 5). Abweichende Tiefe im Reiter Baurecht eintragen.",
     "Dachüberstände und Gesimse bis 1,50 m und untergeordnete Vorbauten bleiben unberücksichtigt (Abs. 6). Die Studie rechnet ohne Vorbauten.",
     "In überwiegend bebauten Gebieten können geringere Tiefen gestattet oder verlangt werden (Abs. 12)."
-  ]
+  ],
+  "vollgeschoss": {
+    "lichte_min": 2.3,
+    "anteil": 0.75,
+    "anteil_text": "3/4",
+    "oberirdisch_min": 1.6,
+    "paragraf": "§ 2 Abs. 6 BauO NRW 2018",
+    "paragraf_geschoss": "§ 2 Abs. 5 BauO NRW 2018"
+  },
+  "vollgeschoss_hinweis": "§ 2 Abs. 6 BauO NRW 2018 (Fassung ab 01.09.2026): Vollgeschosse sind oberirdische Geschosse mit lichter Höhe von mindestens 2,30 m. Ein Geschoss ist nur Vollgeschoss, wenn es diese Höhe über mehr als drei Viertel der Grundfläche des darunterliegenden Geschosses hat. Abgeglichen am 19.12.2026."
 }

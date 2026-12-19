@@ -14,8 +14,9 @@ import { api } from '../../api/client'
 import { datum, LAND, m, m2, nhn, num } from '../../format'
 import NW from '../../rules/config/NW.json'
 import RP from '../../rules/config/RP.json'
-import { type Baurecht, type Body, type BodyType, evaluate, type RuleConfig, wallHeightFromStoreys } from '../../rules/engine'
-import type { P } from '../../rules/geometry'
+import { type Baurecht, type Body, type BodyType, corners, evaluate, type RuleConfig, wallHeightFromStoreys } from '../../rules/engine'
+import { inside, type P } from '../../rules/geometry'
+import { autoName, KIND_LABEL, newStorey, sortStoreys, type Storey, type StoreyKind } from '../../rules/storeys'
 import { buildSite, type Geschoss, newBody, parcelCenter, terrainSampler, terrainUnder, TYP_LABEL } from './site'
 
 const CONFIGS: Record<string, RuleConfig> = { NW: NW as unknown as RuleConfig, RP: RP as unknown as RuleConfig }
@@ -109,20 +110,62 @@ function setDach<K extends keyof Body['dach']>(key: K, v: Body['dach'][K]) {
   const id = st.selected
   st.change(d => { const b = d.koerper.find(x => x.id === id); if (b) b.dach[key] = v })
 }
-function setGeschosse(n: number | null) {
-  if (n === null) return
+function changeSel(fn: (b: Body) => void) {
   const id = st.selected
-  st.change(d => {
-    const b = d.koerper.find(x => x.id === id); if (!b) return
-    b.geschosse = n
-    while (b.geschosshoehen.length < n) b.geschosshoehen.push(gs.value.og)
+  st.change(d => { const b = d.koerper.find(x => x.id === id); if (b) fn(b) })
+}
+const hasTop = computed(() => !!sel.value?.geschossliste.some(g => g.art === 'staffel' || g.art === 'dach'))
+/** Wand zur Straße (öffentliche Fläche am nächsten), sonst Wand 1 */
+function streetWall(b: Body): number {
+  const pub = site.value?.publicAreas ?? []
+  const c = corners(b)
+  let best = 0, bd = Infinity
+  for (let i = 0; i < 4; i++) {
+    const a = c[i], e = c[(i + 1) % 4], m: P = [(a[0] + e[0]) / 2, (a[1] + e[1]) / 2]
+    const dx = e[0] - a[0], dy = e[1] - a[1], l = Math.hypot(dx, dy), n: P = [dy / l, -dx / l]
+    for (let d = 0.5; d <= 40 && d < bd; d += 0.5)
+      if (pub.some(r => inside([m[0] + n[0] * d, m[1] + n[1] * d], r))) { bd = d; best = i; break }
+  }
+  return best
+}
+function addStorey(art: StoreyKind) {
+  changeSel(b => {
+    if ((art === 'staffel' || art === 'dach') && b.geschossliste.some(g => g.art === 'staffel' || g.art === 'dach')) return
+    const g = newStorey(art, gs.value)
+    if (art === 'voll' && !b.geschossliste.some(x => x.art === 'voll')) g.hoehe = gs.value.eg
+    if (art === 'staffel') { const r: [number, number, number, number] = [0, 0, 0, 0]; r[streetWall(b)] = 1.5; g.ruecksprung = r }
+    if (art === 'dach' && b.dach.form === 'flach') b.dach = { ...b.dach, form: 'sattel', neigung: 35 }
+    b.geschossliste = sortStoreys([...b.geschossliste, g])
   })
 }
-function setGH(i: number, v: number | null) {
-  if (v === null) return
-  const id = st.selected
-  st.change(d => { const b = d.koerper.find(x => x.id === id); if (b) b.geschosshoehen[i] = v })
+function removeStorey(id: string) {
+  changeSel(b => {
+    const g = b.geschossliste.find(x => x.id === id)
+    if (!g || (g.art === 'voll' && b.geschossliste.filter(x => x.art === 'voll').length <= 1)) return
+    b.geschossliste = b.geschossliste.filter(x => x.id !== id)
+  })
 }
+function moveStorey(i: number, dir: -1 | 1) {
+  changeSel(b => {
+    const l = b.geschossliste, j = i + dir
+    if (j < 0 || j >= l.length || l[i].art !== l[j].art) return
+    ;[l[i], l[j]] = [l[j], l[i]]
+  })
+}
+function setStorey<K extends keyof Storey>(id: string, key: K, v: Storey[K]) {
+  changeSel(b => { const g = b.geschossliste.find(x => x.id === id); if (g) g[key] = v })
+}
+function setRueck(id: string, wall: number, v: number | null) {
+  if (v === null) return
+  changeSel(b => {
+    const g = b.geschossliste.find(x => x.id === id); if (!g) return
+    const r = [...(g.ruecksprung ?? [0, 0, 0, 0])] as [number, number, number, number]
+    r[wall] = v; g.ruecksprung = r
+  })
+}
+const canMove = (i: number, dir: -1 | 1) => { const l = sel.value?.geschossliste ?? []; return !!l[i + dir] && l[i + dir].art === l[i].art }
+const wallDir = (i: number) => selWalls.value.find(w => w.wall === i)?.richtung ?? `Wand ${i + 1}`
+const VG_TEXT = (v: boolean | null | undefined) => v === undefined ? '' : v === null ? '?' : v ? 'ja' : 'nein'
 function toggleWandAusGeschossen(on: boolean) {
   if (!sel.value) return
   setB('wandhoehe', on ? null : Math.round(wallHeightFromStoreys(sel.value) * 100) / 100)
@@ -215,7 +258,6 @@ const SAVE_TEXT = { gespeichert: 'Gespeichert', ungespeichert: 'Nicht gespeicher
 const ROLE_STATUS = { ok: 'eingehalten', verstoss: 'Verstoß', nicht_geprueft: 'nicht geprüft' }
 const GEBIET: [Baurecht['gebietstyp'], string][] = [['regel', 'Allgemein (Wohn-, Misch-, Dorfgebiet u. a.)'], ['gewerbe_industrie', 'Gewerbe- oder Industriegebiet'],
   ['kerngebiet', 'Kerngebiet'], ['urbanes_gebiet', 'Urbanes Gebiet']]
-const geschossName = (i: number) => i === 0 ? 'EG' : `${i}. OG`
 </script>
 
 <template>
@@ -348,16 +390,49 @@ const geschossName = (i: number) => i === 0 ? 'EG' : `${i}. OG`
 
               <h3>Geschosse und Höhen</h3>
               <div class="form">
-                <label v-if="sel.typ === 'haupt'" class="field">Vollgeschosse<NumField :model-value="sel.geschosse" :digits="0" :min="1" :max="12" @update:model-value="setGeschosse" /></label>
-                <label class="field check"><input type="checkbox" :checked="sel.wandhoehe === null" @change="toggleWandAusGeschossen(($event.target as HTMLInputElement).checked)" />Wandhöhe aus Geschossen</label>
-                <template v-if="sel.wandhoehe === null">
-                  <label v-for="i in (sel.typ === 'haupt' ? sel.geschosse : 1)" :key="i" class="field">Geschosshöhe {{ geschossName(i - 1) }} (Rohbau)
-                    <NumField :model-value="sel.geschosshoehen[i - 1]" unit="m" :min="1" @update:model-value="v => setGH(i - 1, v)" /></label>
-                </template>
-                <label v-else class="field">Wandhöhe über ±0,00<NumField :model-value="sel.wandhoehe" unit="m" :min="1" @update:model-value="v => setB('wandhoehe', v)" /></label>
-                <label class="field">Lichte Höhe EG<NumField :model-value="sel.lichte_eg" unit="m" @update:model-value="v => setB('lichte_eg', v!)" /></label>
-                <label class="field">Lichte Höhe OG<NumField :model-value="sel.lichte_og" unit="m" @update:model-value="v => setB('lichte_og', v!)" /></label>
+                <label class="field check wide"><input type="checkbox" :checked="sel.wandhoehe === null" @change="toggleWandAusGeschossen(($event.target as HTMLInputElement).checked)" />Wandhöhe aus Geschossen</label>
+                <label v-if="sel.wandhoehe !== null" class="field">Wandhöhe über ±0,00<NumField :model-value="sel.wandhoehe" unit="m" :min="1" @update:model-value="v => setB('wandhoehe', v)" /></label>
+                <label v-else-if="sel.typ !== 'haupt'" class="field">Geschosshöhe (Rohbau)
+                  <NumField :model-value="sel.geschossliste[0]?.hoehe ?? null" unit="m" :min="1" @update:model-value="v => sel && v !== null && setStorey(sel.geschossliste[0].id, 'hoehe', v)" /></label>
               </div>
+              <template v-if="sel.typ === 'haupt'">
+                <table class="grid gl">
+                  <thead><tr><th>Geschoss</th><th>Art</th><th class="num">Höhe</th><th class="num">lichte</th><th class="num">m²</th><th title="Vollgeschoss">VG</th><th /></tr></thead>
+                  <tbody>
+                    <tr v-for="(g, i) in sel.geschossliste" :key="g.id" class="nohl">
+                      <td><input class="nm" :value="g.name" :placeholder="autoName(sel.geschossliste, i)" @change="setStorey(g.id, 'name', ($event.target as HTMLInputElement).value)" /></td>
+                      <td class="art">{{ KIND_LABEL[g.art] }}</td>
+                      <td class="num"><NumField v-if="g.art !== 'dach'" :model-value="g.hoehe" :min="1" @update:model-value="v => setStorey(g.id, 'hoehe', v!)" /><span v-else class="muted">Dach</span></td>
+                      <td class="num"><NumField v-if="g.art !== 'dach'" :model-value="g.lichte" :min="0.5" @update:model-value="v => setStorey(g.id, 'lichte', v!)" />
+                        <span v-else class="muted">{{ num(selMetrics.geschosse[i]?.lichte) }}</span></td>
+                      <td class="num">{{ num(selMetrics.geschosse[i]?.flaeche, 1) }}</td>
+                      <td :class="{ p: selMetrics.geschosse[i]?.vollgeschoss === null }" :title="selMetrics.geschosse[i]?.rechenweg.join('\n')">{{ VG_TEXT(selMetrics.geschosse[i]?.vollgeschoss) }}</td>
+                      <td class="btns">
+                        <button class="mini" :disabled="!canMove(i, -1)" title="nach unten" @click="moveStorey(i, -1)">↓</button>
+                        <button class="mini" :disabled="!canMove(i, 1)" title="nach oben" @click="moveStorey(i, 1)">↑</button>
+                        <button class="mini" title="Geschoss entfernen" :disabled="g.art === 'voll' && sel.geschossliste.filter(x => x.art === 'voll').length <= 1" @click="removeStorey(g.id)">✕</button>
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+                <div class="row actions gbtn">
+                  <button title="Vollgeschoss oben anfügen" @click="addStorey('voll')">+ Geschoss</button>
+                  <button :disabled="hasTop" title="Staffelgeschoss (zurückgesetzt) oben anfügen" @click="addStorey('staffel')">+ Staffel</button>
+                  <button :disabled="hasTop" title="Dachgeschoss im Dachraum anfügen" @click="addStorey('dach')">+ Dachgeschoss</button>
+                  <button title="Untergeschoss unter dem EG anfügen" @click="addStorey('unter')">+ UG</button>
+                </div>
+                <p class="muted small">Von unten nach oben. Höhen in m (Rohbau OK FFB bis OK FFB). VG: Vollgeschoss nach {{ cfg?.vollgeschoss?.paragraf ?? 'Landesrecht (nicht hinterlegt)' }}, Rechenweg im Tooltip.</p>
+                <template v-for="g in sel.geschossliste" :key="'x' + g.id">
+                  <div v-if="g.art === 'staffel'" class="form form4">
+                    <span class="field wide">Rücksprung Staffelgeschoss je Wand</span>
+                    <label v-for="w in 4" :key="w" class="field">{{ wallDir(w - 1) }}
+                      <NumField :model-value="g.ruecksprung?.[w - 1] ?? 0" unit="m" :min="0" @update:model-value="v => setRueck(g.id, w - 1, v)" /></label>
+                  </div>
+                  <div v-if="g.art === 'dach'" class="form">
+                    <label class="field">Aufbau Boden + Dach (DG)<NumField :model-value="g.aufbau ?? 0.4" unit="m" :min="0" @update:model-value="v => setStorey(g.id, 'aufbau', v!)" /></label>
+                  </div>
+                </template>
+              </template>
 
               <h3>Dach</h3>
               <div class="form">
@@ -385,6 +460,7 @@ const geschossName = (i: number) => i === 0 ? 'EG' : `${i}. OG`
                 <tr><td>Oberkante Wand</td><td>{{ nhn(selMetrics.oberkante_wand) }}</td></tr>
                 <tr v-if="sel.dach.form !== 'flach'"><td>First</td><td>{{ nhn(selMetrics.first) }}</td></tr>
                 <tr><td>Grundfläche</td><td>{{ m2(selMetrics.grundflaeche, 2) }}</td></tr>
+                <tr v-if="sel.typ === 'haupt'"><td>Vollgeschosse</td><td>{{ selMetrics.vollgeschosse }}<span v-if="selMetrics.vollgeschosse_offen" class="muted"> (+{{ selMetrics.vollgeschosse_offen }} nicht geprüft)</span></td></tr>
                 <tr v-if="sel.typ === 'haupt'"><td>Geschossfläche (Vollgeschosse)</td><td>{{ m2(selMetrics.geschossflaeche, 2) }}</td></tr>
                 <tr><td>Brutto-Rauminhalt</td><td>{{ num(selMetrics.bri, 1) }} m³</td></tr>
               </table>
@@ -547,6 +623,18 @@ const geschossName = (i: number) => i === 0 ? 'EG' : `${i}. OG`
 .tabbody h3 { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin-top: 6px; }
 .form { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 10px; align-items: end; }
 .form .wide { grid-column: 1 / -1; }
+.gl { margin-top: 6px; font-size: 11px; }
+.gl td { padding: 2px 3px; vertical-align: middle; }
+.gl tr.nohl { cursor: default; }
+.gl input.nm { width: 58px; }
+.gl :deep(input) { width: 46px; text-align: right; }
+.gl input.nm { text-align: left; }
+.gl td.art { color: var(--muted); white-space: nowrap; }
+.gl td.p { color: #b36200; font-weight: 600; }
+.gl td.btns { white-space: nowrap; text-align: right; }
+.gbtn button { white-space: nowrap; }
+.form4 { grid-template-columns: repeat(4, 1fr); }
+.gl button.mini { padding: 0 4px; font-size: 11px; min-width: 0; }
 .field.check { flex-direction: row; align-items: center; gap: 6px; color: var(--text); font-size: 12px; }
 .field.check input { width: auto; }
 .actions { margin-top: 4px; }
