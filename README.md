@@ -8,10 +8,13 @@ Rechner, ohne Login, ohne Cloud, ohne kostenpflichtige API.
 
 | Version | Stand | Mac | Windows |
 |---|---|---|---|
-| **0.7.0** (aktuell) | 19.12.2026 | [Mac herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.7.0/umgebungsmodell-machbarkeitsstudie-mac.zip) | [Windows herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.7.0/umgebungsmodell-machbarkeitsstudie-windows.zip) |
+| **0.7.1** (aktuell) | 19.12.2026 | [Mac herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.7.1/umgebungsmodell-machbarkeitsstudie-mac.zip) | [Windows herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.7.1/umgebungsmodell-machbarkeitsstudie-windows.zip) |
+| 0.7.0 | 19.12.2026 | [Mac herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.7.0/umgebungsmodell-machbarkeitsstudie-mac.zip) | [Windows herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.7.0/umgebungsmodell-machbarkeitsstudie-windows.zip) |
 | 0.6.2 | 19.12.2026 | [Mac herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.6.2/umgebungsmodell-machbarkeitsstudie-mac.zip) | [Windows herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.6.2/umgebungsmodell-machbarkeitsstudie-windows.zip) |
 | 0.6.1 | 18.12.2026 | [Mac herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.6.1/umgebungsmodell-machbarkeitsstudie-mac.zip) | [Windows herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.6.1/umgebungsmodell-machbarkeitsstudie-windows.zip) |
 | 0.6.0 | 18.12.2026 | [ZIP (beide)](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/archive/refs/tags/v0.6.0.zip) | [ZIP (beide)](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/archive/refs/tags/v0.6.0.zip) |
+
+**Neu in 0.7.1:** Kellergeschoss mit eigenem Grundriss (je Wand größer oder kleiner als das Haus). Die App zeigt, ob es nach § 2 Abs. 5 BauO NRW Keller bleibt oder oberirdisch wird, wie weit die Kellerwände aus dem Gelände ragen, und rechnet die Unterbauung außerhalb des Hauses in die GRZ mit Nebenanlagen (§ 19 Abs. 4 BauNVO). Abstandsflächen werden sofort rot, sobald ein Stück über eine Nachbargrenze ragt. Ziehen in 3D und Schnitt deutlich flüssiger.
 
 **Neu in 0.7.0:** Geschosse einzeln planen. Jeder Baukörper hat eine Geschossliste (UG, EG, OGs, Staffel- oder Dachgeschoss) mit eigener Höhe, das Staffelgeschoss mit Rücksprung je Wand. Vollgeschoss-Prüfung nach BauO NRW, Geschossflächen je Geschoss in Auswertung, CSV und PDF. Alte Projekte werden automatisch umgewandelt.
 
@@ -20,9 +23,11 @@ Rechner, ohne Login, ohne Cloud, ohne kostenpflichtige API.
 - Baukörper ziehen: verschieben, mit gedrückter Umschalttaste nur entlang der Körperachsen.
 - Schwarze Würfel an den Wänden: Länge bzw. Breite ändern. Kugel: drehen (Umschalt: 15°-Schritte).
 - Kegel über dem Dach: Wandhöhe ziehen. Grüner Würfel: ±0,00 heben oder senken.
-- Geschosse im Panel des Baukörpers: „+ Geschoss“, „+ UG“, „+ Staffel“, „+ Dachgeschoss“, je Geschoss
+- Geschosse im Panel des Baukörpers: „+ Geschoss“, „+ Keller“, „+ Staffel“, „+ Dachgeschoss“, je Geschoss
   Rohbauhöhe und lichte Höhe. Staffelgeschoss mit Rücksprung je Wand, Dachgeschoss mit Aufbau für
   Boden und Dach. Die Wandhöhe ergibt sich aus den Geschossen.
+- Keller: Grundriss je Wand größer (+) oder kleiner (−) als das Haus. Angezeigt werden Keller/oberirdisch
+  (Deckenoberkante über Gelände), freiliegende Kellerwände je Seite und die Unterbauung (GRZ II).
 - Rückgängig/Wiederholen: Strg/⌘ + Z, Strg/⌘ + Umschalt + Z. Entf löscht den gewählten Körper.
 - Schnitt (mittlere Spalte): quer, längs oder Nord/Ost/Süd/West durch den gewählten Körper, auch im eigenen
   Fenster. Körper im Schnitt waagerecht ziehen, grünes Dreieck hebt ±0,00.
