@@ -5,7 +5,7 @@ import { toRaw } from 'vue'
 import { decodeF32 } from '../../geo'
 import type { Scene } from '../../stores/umgebung'
 import type { Project } from '../../api/client'
-import { area, type P, type Ring } from '../../rules/geometry'
+import { area, inside, type P, type Ring } from '../../rules/geometry'
 import type { Baurecht, Body, BodyType, Site } from '../../rules/engine'
 import { corners } from '../../rules/engine'
 import { sid } from '../../rules/storeys'
@@ -145,4 +145,25 @@ export function bodyTriangles(b: Body, bottom: number, wh: number, dh: number): 
     }
   }
   return { wand, dach }
+}
+
+/** Wand zur Straße (öffentliche Fläche am nächsten), sonst Wand 0 */
+export function streetWall(b: Body, pub: Ring[] | null): number {
+  const c = corners(b)
+  let best = 0, bd = Infinity
+  for (let i = 0; i < 4; i++) {
+    const a = c[i], e = c[(i + 1) % 4], m: P = [(a[0] + e[0]) / 2, (a[1] + e[1]) / 2]
+    const dx = e[0] - a[0], dy = e[1] - a[1], l = Math.hypot(dx, dy), n: P = [dy / l, -dx / l]
+    for (let d = 0.5; d <= 40 && d < bd; d += 0.5)
+      if ((pub ?? []).some(r => inside([m[0] + n[0] * d, m[1] + n[1] * d], r))) { bd = d; best = i; break }
+  }
+  return best
+}
+
+/** Himmelsrichtung, von der aus die Straßenansicht gezeichnet wird (N, O, S, W) */
+export function streetView(b: Body, pub: Ring[] | null): 'N' | 'O' | 'S' | 'W' {
+  const c = corners(b), i = streetWall(b, pub), a = c[i], e = c[(i + 1) % 4]
+  const dx = e[0] - a[0], dy = e[1] - a[1]
+  const n: P = [dy, -dx]
+  return Math.abs(n[0]) > Math.abs(n[1]) ? (n[0] > 0 ? 'O' : 'W') : (n[1] > 0 ? 'N' : 'S')
 }

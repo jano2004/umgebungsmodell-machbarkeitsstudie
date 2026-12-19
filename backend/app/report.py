@@ -92,4 +92,13 @@ def build_pdf(d: dict) -> bytes:
             if ng:
                 fig.text(0.04, max(y - 0.01, 0.06), f"{ng} Punkte nicht geprüft (siehe App, Reiter Baurecht).", fontsize=8, color="#b36200", **FONT)
             pdf.savefig(fig); seite += 1
+            # Straßenansicht mit Nachbarbebauung auf eigener Seite
+            im = _img(v.get("ansicht"))
+            if im is not None:
+                fig = Figure(figsize=A4Q)
+                _header(fig, f"{titel} · Variante {v.get('name', '')}", unter, seite, hinweis)
+                ax = fig.add_axes([0.04, 0.08, 0.92, 0.8]); ax.axis("off")
+                ax.set_title(v.get("ansicht_titel", "Ansicht"), fontsize=9, loc="left", **FONT)
+                ax.imshow(im); ax.set_aspect("equal")
+                pdf.savefig(fig); seite += 1
     return buf.getvalue()

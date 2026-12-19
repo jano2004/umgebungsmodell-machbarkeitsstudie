@@ -17,7 +17,7 @@ import RP from '../../rules/config/RP.json'
 import { type Baurecht, type Body, type BodyType, corners, evaluate, type RuleConfig, wallHeightFromStoreys } from '../../rules/engine'
 import { inside, type P } from '../../rules/geometry'
 import { autoName, KIND_LABEL, newStorey, sortStoreys, type Storey, type StoreyKind, type StoreyMetrics } from '../../rules/storeys'
-import { buildSite, type Geschoss, newBody, parcelCenter, terrainSampler, terrainUnder, TYP_LABEL } from './site'
+import { buildSite, type Geschoss, newBody, parcelCenter, streetWall as streetWall0, terrainSampler, terrainUnder, TYP_LABEL } from './site'
 
 const CONFIGS: Record<string, RuleConfig> = { NW: NW as unknown as RuleConfig, RP: RP as unknown as RuleConfig }
 
@@ -115,19 +115,7 @@ function changeSel(fn: (b: Body) => void) {
   st.change(d => { const b = d.koerper.find(x => x.id === id); if (b) fn(b) })
 }
 const hasTop = computed(() => !!sel.value?.geschossliste.some(g => g.art === 'staffel' || g.art === 'dach'))
-/** Wand zur Straße (öffentliche Fläche am nächsten), sonst Wand 1 */
-function streetWall(b: Body): number {
-  const pub = site.value?.publicAreas ?? []
-  const c = corners(b)
-  let best = 0, bd = Infinity
-  for (let i = 0; i < 4; i++) {
-    const a = c[i], e = c[(i + 1) % 4], m: P = [(a[0] + e[0]) / 2, (a[1] + e[1]) / 2]
-    const dx = e[0] - a[0], dy = e[1] - a[1], l = Math.hypot(dx, dy), n: P = [dy / l, -dx / l]
-    for (let d = 0.5; d <= 40 && d < bd; d += 0.5)
-      if (pub.some(r => inside([m[0] + n[0] * d, m[1] + n[1] * d], r))) { bd = d; best = i; break }
-  }
-  return best
-}
+const streetWall = (b: Body) => streetWall0(b, site.value?.publicAreas ?? null)
 function addStorey(art: StoreyKind) {
   changeSel(b => {
     if ((art === 'staffel' || art === 'dach') && b.geschossliste.some(g => g.art === 'staffel' || g.art === 'dach')) return

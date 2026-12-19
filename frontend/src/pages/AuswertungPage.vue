@@ -13,7 +13,7 @@ import { num } from '../format'
 import NW from '../rules/config/NW.json'
 import RP from '../rules/config/RP.json'
 import { type Baurecht, type Body, evaluate, type Result, type RuleConfig } from '../rules/engine'
-import { buildSite, defaultBaurecht, terrainSampler } from '../tools/studie/site'
+import { buildSite, defaultBaurecht, streetView, terrainSampler } from '../tools/studie/site'
 import { KIND_LABEL, migrateBody } from '../rules/storeys'
 
 const CONFIGS: Record<string, RuleConfig> = { NW: NW as unknown as RuleConfig, RP: RP as unknown as RuleConfig }
@@ -24,6 +24,13 @@ const variants = ref<Variant[]>([])
 const busy = ref(''), err = ref('')
 const views = new Map<number, InstanceType<typeof StudyView>>()
 const sections = new Map<number, InstanceType<typeof SectionView>>()
+const elevations = new Map<number, InstanceType<typeof SectionView>>()
+const RICHTUNG = { N: 'Nord', O: 'Ost', S: 'Süd', W: 'West' } as const
+/** Straßenansicht des Hauptgebäudes: Richtung zur nächsten öffentlichen Fläche */
+function ansichtMode(r: { bodies: Body[]; main: string | null }) {
+  const b = r.bodies.find(x => x.id === r.main)
+  return b ? streetView(b, site.value?.publicAreas ?? null) : 'S'
+}
 
 const project = computed(() => ps.active)
 const scene = computed(() => us.scene)
@@ -120,7 +127,10 @@ async function pdf() {
       const bild = views.get(r.v.id)?.snapshot() ?? null
       const sec = sections.get(r.v.id)
       const schnitt = sec ? await sec.toPng(2) : null
-      varianten.push({ name: r.v.name, bild, schnitt, schnitt_titel: 'Querschnitt durch das Hauptgebäude',
+      const ele = elevations.get(r.v.id)
+      const ansicht = ele ? await ele.toPng(2) : null
+      varianten.push({ name: r.v.name, bild, schnitt, schnitt_titel: 'Querschnitt durch das Hauptgebäude, mit Bebauung dahinter',
+        ansicht, ansicht_titel: `Straßenansicht ${RICHTUNG[ansichtMode(r)]} mit Nachbarbebauung (Tiefe 30 m)`,
         geschosse: geschossRows(r).map(g => `${g.body}, ${g.name} (${g.art}): OK FFB ${g.ffb} · Höhe ${g.hoehe} m · ${g.flaeche} m² · Vollgeschoss ${g.vg}`),
         verstoesse: r.res.findings.filter(f => f.status === 'verstoss').map(f => f.text), nicht_geprueft: r.res.ungeprueft })
     }
@@ -140,6 +150,7 @@ async function pdf() {
   } catch (e) { err.value = (e as Error).message } finally { busy.value = '' }
 }
 const setView = (id: number) => (el: unknown) => { if (el) views.set(id, el as InstanceType<typeof StudyView>); else views.delete(id) }
+const setEle = (id: number) => (el: unknown) => { if (el) elevations.set(id, el as InstanceType<typeof SectionView>); else elevations.delete(id) }
 const setSec = (id: number) => (el: unknown) => { if (el) sections.set(id, el as InstanceType<typeof SectionView>); else sections.delete(id) }
 </script>
 
@@ -180,8 +191,12 @@ const setSec = (id: number) => (el: unknown) => { if (el) sections.set(id, el as
               </div>
               <div class="imgsec">
                 <SectionView v-if="scene && terrain" :ref="setSec(r.v.id)" :scene="scene" :terrain="terrain" :hidden="us.hidden"
-                             :bodies="r.bodies" :selected="r.main" :result="r.res" mode="quer" readonly />
+                             :bodies="r.bodies" :selected="r.main" :result="r.res" mode="quer" art="schnitt" :tiefe="30" readonly />
               </div>
+            </div>
+            <div class="imgele">
+              <SectionView v-if="scene && terrain" :ref="setEle(r.v.id)" :scene="scene" :terrain="terrain" :hidden="us.hidden"
+                           :bodies="r.bodies" :selected="r.main" :result="r.res" :mode="ansichtMode(r)" art="ansicht" :tiefe="30" readonly />
             </div>
             <table v-if="geschossRows(r).length" class="grid gs">
               <thead><tr><th>Baukörper</th><th>Geschoss</th><th>Art</th><th class="num">OK FFB</th><th class="num">Höhe</th><th class="num">Fläche m²</th><th>Vollgeschoss</th></tr></thead>
@@ -218,6 +233,7 @@ const setSec = (id: number) => (el: unknown) => { if (el) sections.set(id, el as
 .imgs { display: grid; grid-template-columns: 1fr 1fr; height: 300px; }
 .img3d { border-right: 1px solid var(--line); min-width: 0; }
 .imgsec { min-width: 0; }
+.imgele { height: 260px; border-top: 1px solid var(--line); }
 .gs { width: 100%; border-top: 1px solid var(--line); font-size: 11px; }
 .gs tbody tr { cursor: default; }
 .res { padding: 8px 10px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 3px; }
