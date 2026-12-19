@@ -125,14 +125,24 @@ const model = computed(() => {
     const ok = b.nullhoehe + totalWallHeight(b)
     return { id: b.id, s0: Math.min(...ss), s1: Math.max(...ss), nullhoehe: b.nullhoehe, ok, first: ok + roofHeight(b) }
   }) : []
-  const zs = [...ter.map(t => t[1]), ...cuts.flatMap(c => [...c.p.top.map(t => t[1]), c.b.nullhoehe - underDepth(c.b)]), ...nb.map(n => n.fi),
+  // maximale Bebauungshöhe des Grundstücks für den gewählten Körper (bzw. das Hauptgebäude)
+  const refB = props.result?.bodies.find(x => x.id === props.selected) ?? props.result?.bodies.find(x => props.bodies.find(b => b.id === x.id)?.typ === 'haupt')
+  const limits = [
+    ...(refB?.gh_max_nhn != null ? [{ z: refB.gh_max_nhn, label: 'max. Gebäudehöhe', over: Math.max(0, ...props.result!.bodies.map(x => x.first - (x.gh_max_nhn ?? Infinity))) > 0.005 }] : []),
+    ...(refB?.th_max_nhn != null ? [{ z: refB.th_max_nhn, label: 'max. Wandhöhe', over: Math.max(0, ...props.result!.bodies.map(x => x.oberkante_wand - (x.th_max_nhn ?? Infinity))) > 0.005 }] : []),
+  ].map(l => ({ ...l, umg: false }))
+  // ohne eingetragenen Wert: höchstes Nachbarhaus im Umkreis (§ 34 BauGB)
+  const um = props.result?.umgebung
+  // nur zeigen, wenn ein Körper darüber liegt
+  if (!limits.length && um && props.result!.bodies.some(x => x.first > um.first + 0.005)) limits.push({ z: um.first, label: 'Umgebung: höchster First', over: true, umg: true })
+  const zs = [...limits.map(l => l.z), ...ter.map(t => t[1]), ...cuts.flatMap(c => [...c.p.top.map(t => t[1]), c.b.nullhoehe - underDepth(c.b)]), ...nb.map(n => n.fi),
     ...nbCut.flatMap(p => p.filter(q => q[0] > s0 && q[0] < s1).map(q => q[1])), ...behind.flatMap(t => t.s.some(x => x > s0 && x < s1) ? t.z : [])]
   let zmin = Infinity, zmax = -Infinity
   for (const z of zs) { if (z < zmin) zmin = z; if (z > zmax) zmax = z }
   if (!Number.isFinite(zmin)) { zmin = 0; zmax = 10 }
   zmin -= 2; zmax += 3
   const strips = T > 0 || ansicht ? terrainStrips(props.terrain, f, Math.max(T, 1), s0, s1, zmin, T > 40 ? 8 : 4) : []
-  return { f, cuts, ter, nb, nbCut, behind: [...behind, ...strips], labels, ownTags, ansicht, grenzen: grenzen.filter(s => s > s0 && s < s1), s0, s1, zmin, zmax, violBodies }
+  return { f, cuts, ter, nb, nbCut, behind: [...behind, ...strips], labels, ownTags, limits, ansicht, grenzen: grenzen.filter(s => s > s0 && s < s1), s0, s1, zmin, zmax, violBodies }
 })
 
 // beim Ziehen Maßstab und Ausschnitt festhalten, sonst wandert der Körper unter dem Zeiger weg
@@ -207,6 +217,13 @@ const paths = computed(() => {
 const behindSvg = computed(() => {
   const m = model.value, { X, Y } = view.value
   return m.behind.length ? viewSvg(m.behind, X, Y, Math.max(tiefe.value, 1)) : ''
+})
+const limitLines = computed(() => {
+  const m = model.value, { X, Y } = view.value
+  const g = m.grenzen.length >= 2 ? [Math.min(...m.grenzen), Math.max(...m.grenzen)] : [m.s0, m.s1]
+  const uv = props.result?.umgebung?.verstoss
+  return m.limits.map(l => ({ x0: X(g[0]), x1: X(g[1]), y: Y(l.z), over: l.over, text: `${l.label} ${de(l.z)}${l.over ? ' überschritten' : ''}`,
+    color: l.umg ? (l.over && uv ? C.v : '#c06a00') : l.over ? C.v : '#b0001a' }))
 })
 const ownTagPos = computed(() => {
   const m = model.value, { X, Y } = view.value
@@ -390,6 +407,11 @@ const MODES: SectionMode[] = ['quer', 'laengs', 'N', 'O', 'S', 'W']
           </template>
           <line :x1="t.x0 - 34" :x2="t.x0" :y1="t.yNull" :y2="t.yNull" :stroke="C.null" stroke-width="1" />
           <text :x="t.x0 - 6" :y="t.yNull - 4" :fill="C.null" text-anchor="end">±0,00 = {{ de(t.nullhoehe) }}</text>
+        </g>
+        <!-- maximale Bebauungshöhe -->
+        <g v-for="(l, i) in limitLines" :key="'h' + i" pointer-events="none">
+          <line :x1="l.x0" :x2="l.x1" :y1="l.y" :y2="l.y" :stroke="l.color" :stroke-width="l.over ? 1.6 : 1.1" :stroke-dasharray="i === 0 ? '10 4' : '4 3'" />
+          <text :x="l.x0 + 4" :y="l.y - 4" font-size="9" :fill="l.color" text-anchor="start" :font-weight="l.over ? 700 : 400">{{ l.text }}</text>
         </g>
         <!-- Grundstücksgrenzen -->
         <g v-for="(s, i) in model.grenzen" :key="'g' + i">

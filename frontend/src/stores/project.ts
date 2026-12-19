@@ -4,6 +4,8 @@ import { api, type Project } from '../api/client'
 // Aktives Projekt und Projektliste. Bleibt beim Wechsel zwischen den
 // Werkzeugen erhalten; das aktive Projekt wird im Browser gemerkt.
 const KEY = 'umg.aktivesProjekt'
+let patchTimer: ReturnType<typeof setTimeout> | undefined
+let pending: Record<string, unknown> = {}
 
 export const useProjectStore = defineStore('project', {
   state: () => ({
@@ -37,6 +39,17 @@ export const useProjectStore = defineStore('project', {
       await this.load()
       this.setActive(p.id)
       return p
+    },
+    /** Projektfelder ändern; die Liste wird sofort angepasst, gespeichert wird kurz danach */
+    patch(id: number, body: Record<string, unknown>) {
+      const p = this.projects.find(x => x.id === id)
+      if (p && 'hoehen' in body) p.data = { ...p.data, hoehen: body.hoehen as Project['data']['hoehen'] }
+      clearTimeout(patchTimer)
+      pending = { ...pending, ...body }
+      patchTimer = setTimeout(async () => {
+        const b = pending; pending = {}
+        try { await api.patch<Project>(`/api/projects/${id}`, b); this.error = '' } catch (e) { this.error = (e as Error).message }
+      }, 400)
     },
     async remove(id: number) {
       await api.del(`/api/projects/${id}`)

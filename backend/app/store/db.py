@@ -122,8 +122,19 @@ def create_project(p: dict) -> dict:
 UPDATABLE = ("bezeichnung", "bauaufgabe")
 
 
+DATA_KEYS = ("hoehen",)   # Felder, die in project.data liegen und vom Client geändert werden dürfen
+
+
 def update_project(pid: int, fields: dict) -> dict | None:
     sets = {k: v for k, v in fields.items() if k in UPDATABLE}
+    data = {k: v for k, v in fields.items() if k in DATA_KEYS}
+    if data:
+        with connect() as con:
+            r = con.execute("SELECT data FROM project WHERE id = ?", (pid,)).fetchone()
+            if r:
+                d = json.loads(r["data"])
+                d.update(data)
+                con.execute("UPDATE project SET data = ?, geaendert = ? WHERE id = ?", (json.dumps(d, ensure_ascii=False), now(), pid))
     if sets:
         with connect() as con:
             con.execute(f"UPDATE project SET {', '.join(f'{k} = ?' for k in sets)}, geaendert = ? WHERE id = ?",

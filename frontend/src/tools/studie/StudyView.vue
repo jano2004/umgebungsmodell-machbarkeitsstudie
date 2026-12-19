@@ -58,7 +58,7 @@ const labelsEl = ref<HTMLDivElement>()
 let renderer: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera, controls: OrbitControls
 const scene3 = new THREE.Scene()
 const g = { gelaende: new THREE.Group(), umgebung: new THREE.Group(), flurstuecke: new THREE.Group(), hoehenlinien: new THREE.Group(),
-  koerper: new THREE.Group(), af: new THREE.Group(), griffe: new THREE.Group(), recht: new THREE.Group(), schnitt: new THREE.Group() }
+  koerper: new THREE.Group(), af: new THREE.Group(), griffe: new THREE.Group(), recht: new THREE.Group(), schnitt: new THREE.Group(), hoehe: new THREE.Group() }
 const northEl = ref<HTMLDivElement>()
 let sun: THREE.DirectionalLight
 let terrainMat: THREE.MeshLambertMaterial | null = null
@@ -193,6 +193,7 @@ const de = (x: number, d = 2) => x.toLocaleString('de-DE', { minimumFractionDigi
 function buildDynamic() {
   clear(g.koerper, false); clear(g.af, false); clear(g.griffe, false)
   labels.forEach(l => l.el.remove()); labels = []
+  buildHoehe()
   const res = props.result
   const violBodies = new Set(res?.findings.filter(f => f.status === 'verstoss').flatMap(f => f.bodies ?? []) ?? [])
   for (const b of props.bodies) {
@@ -298,6 +299,39 @@ function buildDynamic() {
     g.griffe.add(nz)
     addLabel(`±0,00 = ${de(b.nullhoehe)}`, T(c[0][0], c[0][1], b.nullhoehe - 1.0), 'null')
   }
+}
+
+// maximale Bebauungshöhe: durchscheinende Fläche über dem Grundstück, rot sobald ein Körper durchstößt
+const hoeheMat = new THREE.MeshBasicMaterial({ color: 0xd0021b, transparent: true, opacity: 0.07, side: THREE.DoubleSide, depthWrite: false })
+const hoeheMatV = new THREE.MeshBasicMaterial({ color: 0xd0021b, transparent: true, opacity: 0.16, side: THREE.DoubleSide, depthWrite: false })
+const hoeheLine = new THREE.LineDashedMaterial({ color: 0xb0001a, dashSize: 0.8, gapSize: 0.4 })
+const umgMat = new THREE.MeshBasicMaterial({ color: 0xf08c00, transparent: true, opacity: 0.08, side: THREE.DoubleSide, depthWrite: false })
+const umgMatV = new THREE.MeshBasicMaterial({ color: 0xf08c00, transparent: true, opacity: 0.2, side: THREE.DoubleSide, depthWrite: false })
+const umgLine = new THREE.LineDashedMaterial({ color: 0xc06a00, dashSize: 0.8, gapSize: 0.4 })
+function buildHoehe() {
+  clear(g.hoehe, false)
+  const res = props.result, own = props.scene.flurstuecke.find(f => f.eigen)
+  if (!res || !own?.ring.length) return
+  const ref = res.bodies.find(x => x.id === props.selected) ?? res.bodies.find(x => props.bodies.find(b => b.id === x.id)?.typ === 'haupt')
+  // ohne eingetragenen Wert: höchstes Nachbarhaus (§ 34 BauGB) in Orange
+  const u = ref?.gh_max_nhn == null && ref?.th_max_nhn == null ? res.umgebung : null
+  const z = u ? u.first : ref?.gh_max_nhn ?? ref?.th_max_nhn
+  if (z == null) return
+  const over = u ? res.bodies.some(x => x.first > u.first + 0.005)
+    : res.bodies.some(x => (x.gh_max_nhn !== null && x.first > x.gh_max_nhn + 0.005) || (x.th_max_nhn !== null && x.oberkante_wand > x.th_max_nhn + 0.005))
+  if (u && !over) return   // Umgebungshöhe nur zeigen, wenn ein Körper darüber liegt
+  const ring = own.ring[0]
+  const shape = new THREE.Shape(ring.map(p => new THREE.Vector2(p[0], p[1])))
+  const geo = new THREE.ShapeGeometry(shape)
+  geo.rotateX(-Math.PI / 2)   // (x, y) -> (x, 0, -y)
+  const m = new THREE.Mesh(geo, u ? (over ? umgMatV : umgMat) : over ? hoeheMatV : hoeheMat)
+  m.position.y = z - H(); m.renderOrder = 5
+  const pts = [...ring, ring[0]].map(p => T(p[0], p[1], z))
+  const ln = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), u ? umgLine : hoeheLine); ln.computeLineDistances()
+  g.hoehe.add(m, ln)
+  const top = own.label ?? ring[0]
+  if (u) addLabel(`Umgebung: höchster First ${de(z)}${over ? ' überschritten' : ''}`, T(top[0], top[1], z + 0.6), over ? (u.verstoss ? 'v' : 'p') : 'dim')
+  else addLabel(`${ref?.gh_max_nhn != null ? 'max. Gebäudehöhe' : 'max. Wandhöhe'} ${de(z)}${over ? ' überschritten' : ''}`, T(top[0], top[1], z + 0.6), over ? 'v' : 'dim')
 }
 
 function buildRecht() {

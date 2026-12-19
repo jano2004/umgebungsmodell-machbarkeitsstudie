@@ -38,6 +38,7 @@ class IntakeRequest(BaseModel):
 class ProjectPatch(BaseModel):
     bezeichnung: str | None = None
     bauaufgabe: str | None = None
+    hoehen: dict | None = None       # maximale Bebauungshöhe des Grundstücks (in data gespeichert)
 
 
 class VariantCreate(BaseModel):

@@ -136,3 +136,68 @@ describe('Grundstück und Sonderfälle', () => {
     expect(c[0]).toEqual([-6, -5]); expect(c[2]).toEqual([6, 5])
   })
 })
+
+describe('Maximale Bebauungshöhe (je Grundstück)', () => {
+  const hoehen = (o: Partial<NonNullable<Baurecht['hoehen']>>) => baurecht({ hoehen: { gh_max: null, th_max: null, bezug: 'nhn', bezugshoehe: null, bezug_text: '', ...o } })
+  const verstoesse = (r: ReturnType<typeof evaluate>) => r.findings.filter(f => f.status === 'verstoss' && /höhe/.test(f.text))
+  // Haus: ±0,00 = 100, zwei Geschosse à 3 m, Flachdach -> höchster Punkt 106,00
+  it('absolut in m ü. NHN: 106,00 > 105,50 ist ein Verstoß um 0,50 m', () => {
+    const r = evaluate([body()], site(), hoehen({ gh_max: 105.5 }), cfg)
+    const v = verstoesse(r)
+    expect(v.length).toBe(1)
+    expect(v[0].text).toContain('überschritten um 0,50 m')
+    expect(r.bodies[0].gh_max_nhn).toBe(105.5)
+  })
+  it('über Bezugspunkt: GH 6,50 m über 99,80 = 106,30, kein Verstoß', () => {
+    const r = evaluate([body()], site(), hoehen({ gh_max: 6.5, bezug: 'punkt', bezugshoehe: 99.8 }), cfg)
+    expect(verstoesse(r).length).toBe(0)
+    expect(r.bodies[0].gh_max_nhn).toBeCloseTo(106.3, 6)
+  })
+  it('über Bezugspunkt ohne Höhe: nicht geprüft statt Verstoß', () => {
+    const r = evaluate([body()], site(), hoehen({ gh_max: 5, bezug: 'punkt', bezugshoehe: null }), cfg)
+    expect(verstoesse(r).length).toBe(0)
+    expect(r.findings.some(f => f.status === 'nicht_geprueft' && f.text.includes('Bezugspunkts fehlt'))).toBe(true)
+  })
+  it('über Gelände: Gelände 101 im Mittel, Wandhöhe max. 4,50 m -> OK Wand 106 > 105,50', () => {
+    const r = evaluate([body()], site({ terrain: flat(101) }), hoehen({ th_max: 4.5, bezug: 'gelaende' }), cfg)
+    const v = verstoesse(r)
+    expect(v.length).toBe(1)
+    expect(v[0].text).toContain('5,00 m über Gelände')
+  })
+  it('gilt auch für Nebengebäude', () => {
+    const garage = body({ id: 'G', name: 'Garage', typ: 'garage', x: 20, laenge: 6, breite: 3, geschossliste: [], wandhoehe: 8 } as Partial<Body>)
+    const r = evaluate([body({ wandhoehe: 3 }), garage], site(), hoehen({ gh_max: 105 }), cfg)
+    expect(verstoesse(r).map(f => f.bodies?.[0])).toEqual(['G'])
+  })
+  it('alte Einträge je Variante (Firsthöhe m ü. NHN) werden als Gebäudehöhe geprüft', () => {
+    const r = evaluate([body()], site(), baurecht({ firsthoehe_max_nhn: 105 }), cfg)
+    expect(verstoesse(r).length).toBe(1)
+  })
+})
+
+describe('Höhe der Umgebung ohne Bebauungsplan (§ 34 BauGB)', () => {
+  const umg = (first: number, abstand = 10) => ({ id: 'N' + first, first, traufe: first - 3, abstand })
+  const br = (o: Partial<NonNullable<Baurecht['hoehen']>> = {}) => baurecht({ hoehen: { gh_max: null, th_max: null, bezug: 'nhn', bezugshoehe: null, bezug_text: '', ...o } })
+  // Haus: höchster Punkt 106,00
+  it('Haus höher als das höchste Nachbarhaus: orangener Hinweis mit Differenz', () => {
+    const r = evaluate([body()], site({ umgebung: [umg(103), umg(104.5)] }), br(), cfg)
+    const f = r.findings.filter(x => x.text.includes('§ 34'))
+    expect(f.length).toBe(1)
+    expect(f[0].status).toBe('nicht_geprueft')
+    expect(f[0].text).toContain('1,50 m über')
+    expect(r.umgebung?.first).toBe(104.5)
+  })
+  it('als Verstoß eingestellt', () => {
+    const r = evaluate([body()], site({ umgebung: [umg(104.5)] }), br({ umgebung: 'verstoss' }), cfg)
+    expect(r.findings.some(x => x.status === 'verstoss' && x.text.includes('§ 34'))).toBe(true)
+  })
+  it('Häuser außerhalb des Umkreises zählen nicht, aus = keine Prüfung', () => {
+    expect(evaluate([body()], site({ umgebung: [umg(110, 80), umg(104)] }), br(), cfg).umgebung?.first).toBe(104)
+    expect(evaluate([body()], site({ umgebung: [umg(104)] }), br({ umgebung: 'aus' }), cfg).umgebung).toBeNull()
+  })
+  it('eingetragener Wert geht vor', () => {
+    const r = evaluate([body()], site({ umgebung: [umg(100)] }), br({ gh_max: 107 }), cfg)
+    expect(r.umgebung).toBeNull()
+    expect(r.findings.some(x => x.text.includes('§ 34'))).toBe(false)
+  })
+})

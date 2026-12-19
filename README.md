@@ -8,13 +8,16 @@ Rechner, ohne Login, ohne Cloud, ohne kostenpflichtige API.
 
 | Version | Stand | Mac | Windows |
 |---|---|---|---|
-| **0.8.1** (aktuell) | 19.12.2026 | [Mac herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.8.1/umgebungsmodell-machbarkeitsstudie-mac.zip) | [Windows herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.8.1/umgebungsmodell-machbarkeitsstudie-windows.zip) |
+| **0.9.0** (aktuell) | 19.12.2026 | [Mac herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.9.0/umgebungsmodell-machbarkeitsstudie-mac.zip) | [Windows herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.9.0/umgebungsmodell-machbarkeitsstudie-windows.zip) |
+| 0.8.1 | 19.12.2026 | [Mac herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.8.1/umgebungsmodell-machbarkeitsstudie-mac.zip) | [Windows herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.8.1/umgebungsmodell-machbarkeitsstudie-windows.zip) |
 | 0.8.0 | 19.12.2026 | [Mac herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.8.0/umgebungsmodell-machbarkeitsstudie-mac.zip) | [Windows herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.8.0/umgebungsmodell-machbarkeitsstudie-windows.zip) |
 | 0.7.1 | 19.12.2026 | [Mac herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.7.1/umgebungsmodell-machbarkeitsstudie-mac.zip) | [Windows herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.7.1/umgebungsmodell-machbarkeitsstudie-windows.zip) |
 | 0.7.0 | 19.12.2026 | [Mac herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.7.0/umgebungsmodell-machbarkeitsstudie-mac.zip) | [Windows herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.7.0/umgebungsmodell-machbarkeitsstudie-windows.zip) |
 | 0.6.2 | 19.12.2026 | [Mac herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.6.2/umgebungsmodell-machbarkeitsstudie-mac.zip) | [Windows herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.6.2/umgebungsmodell-machbarkeitsstudie-windows.zip) |
 | 0.6.1 | 18.12.2026 | [Mac herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.6.1/umgebungsmodell-machbarkeitsstudie-mac.zip) | [Windows herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.6.1/umgebungsmodell-machbarkeitsstudie-windows.zip) |
 | 0.6.0 | 18.12.2026 | [ZIP (beide)](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/archive/refs/tags/v0.6.0.zip) | [ZIP (beide)](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/archive/refs/tags/v0.6.0.zip) |
+
+**Neu in 0.9.0:** Maximale Bebauungshöhe je Grundstück. Gebäudehöhe (höchster Punkt) und Wandhöhe höchstens, wahlweise in m ü. NHN, über einem Bezugspunkt oder über dem Gelände. Die Werte gelten für alle Varianten und alle Baukörper. Die App zeigt die Grenze als rote Fläche in 3D und als Linie in Schnitt und Ansicht, meldet Überschreitungen als Verstoß und zeigt, wie viel Luft nach oben bleibt. Auch in Auswertung, CSV und PDF. Ohne Bebauungsplan-Wert vergleicht die App mit dem höchsten Nachbarhaus im Umkreis von 50 m (Einfügen nach § 34 BauGB) und zeigt die Grenze in Orange, sobald der Entwurf höher ist.
 
 **Neu in 0.8.1:** Höhenverschiebung im Schnitt. Den Baukörper im Schnitt einfach senkrecht ziehen, um ±0,00 zu heben oder zu senken. Beim Ziehen zeigt die App die neue Höhe in m ü. NHN und die Verschiebung, Wandhöhen und Abstandsflächen rechnen sofort mit. Unter ±0,00 steht die Höhe über dem Gelände.
 
@@ -41,6 +44,10 @@ Rechner, ohne Login, ohne Cloud, ohne kostenpflichtige API.
   mit Umschalttaste frei in beide Richtungen. Das grüne Dreieck hebt ±0,00 weiterhin direkt.
 - Schnitt oder Ansicht oben in der Leiste umschalten. „Tiefe“ legt fest, wie weit die Bebauung hinter der
   Ebene gezeigt wird. Die Ansicht liegt 1 m vor dem Grundstück und zeigt alles dahinter.
+- Maximale Bebauungshöhe im Reiter Baurecht: Bezug (m ü. NHN, über Bezugspunkt oder über Gelände), Gebäudehöhe
+  und Wandhöhe höchstens. Gilt für das ganze Grundstück, also für alle Varianten. Beim Baukörper steht, wie viel
+  Luft bis zur Grenze bleibt. Ohne Eintrag gilt das höchste Nachbarhaus im Umkreis als Orientierung (Hinweis,
+  Verstoß oder aus, Umkreis einstellbar).
 - Ebenen in 3D: Abstandsflächen, Nachbarn, Flurstücke, Höhenlinien, Luftbild, Schatten (schematische Sonne).
 - Auswertung: Varianten nebeneinander, Export als CSV (Excel, deutsches Zahlenformat) und PDF.
 - Gespeichert wird automatisch. „Neue Variante“ kopiert die aktuelle Variante.

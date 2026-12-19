@@ -13,7 +13,7 @@ import { num } from '../format'
 import NW from '../rules/config/NW.json'
 import RP from '../rules/config/RP.json'
 import { type Baurecht, type Body, evaluate, type Result, type RuleConfig } from '../rules/engine'
-import { buildSite, defaultBaurecht, streetView, terrainSampler } from '../tools/studie/site'
+import { buildSite, defaultBaurecht, mitGrundstueck, streetView, terrainSampler } from '../tools/studie/site'
 import { KIND_LABEL, migrateBody } from '../rules/storeys'
 
 const CONFIGS: Record<string, RuleConfig> = { NW: NW as unknown as RuleConfig, RP: RP as unknown as RuleConfig }
@@ -37,7 +37,7 @@ const scene = computed(() => us.scene)
 const cfg = computed(() => project.value ? CONFIGS[project.value.bundesland] ?? null : null)
 const terrain = computed(() => scene.value ? terrainSampler(scene.value) : null)
 const site = computed(() => scene.value && project.value && terrain.value && scene.value.flurstuecke.some(f => f.eigen)
-  ? buildSite(scene.value, project.value, terrain.value) : null)
+  ? buildSite(scene.value, project.value, terrain.value, us.hidden) : null)
 
 interface Row { v: Variant; bodies: Body[]; baurecht: Baurecht; res: Result; main: string | null }
 const rows = computed<Row[]>(() => {
@@ -45,7 +45,7 @@ const rows = computed<Row[]>(() => {
   return variants.value.map(v => {
     const d = v.data as { koerper?: Body[]; baurecht?: Partial<Baurecht> }
     const bodies = (d.koerper ?? []).map(b => migrateBody(JSON.parse(JSON.stringify(b)))), baurecht = { ...defaultBaurecht(), ...(d.baurecht ?? {}) }
-    return { v, bodies, baurecht, res: evaluate(bodies, site.value!, baurecht, cfg.value!), main: (bodies.find(b => b.typ === 'haupt') ?? bodies[0])?.id ?? null }
+    return { v, bodies, baurecht, res: evaluate(bodies, site.value!, mitGrundstueck(project.value ?? null, baurecht), cfg.value!), main: (bodies.find(b => b.typ === 'haupt') ?? bodies[0])?.id ?? null }
   })
 })
 
@@ -69,6 +69,17 @@ function geschossRows(r: Row): GRow[] {
       hoehe: g.art === 'dach' ? `Dach ${num(g.hoehe)}` : num(g.hoehe), flaeche: num(g.flaeche, 1), vg: VG(g.vollgeschoss) }))
   })
 }
+/** Luft bis zur maximalen Bebauungshöhe (kleinster Wert aller Körper), negativ = zu hoch */
+function hoehenLuft(res: Result): string {
+  const l = res.bodies.flatMap(b => [b.gh_max_nhn !== null ? b.gh_max_nhn - b.first : null, b.th_max_nhn !== null ? b.th_max_nhn - b.oberkante_wand : null]).filter((x): x is number => x !== null)
+  if (!l.length) {
+    const u = res.umgebung; if (!u) return 'nicht eingetragen'
+    const v = Math.min(...res.bodies.map(b => u.first - b.first))
+    return v >= -0.005 ? `${num(v)} (Umgebung)` : `${num(-v)} über Umgebung`
+  }
+  const v = Math.min(...l)
+  return v >= -0.005 ? num(v) : `${num(-v)} zu hoch`
+}
 const KENNWERTE: [string, (r: Row) => string][] = [
   ['Grundfläche gesamt (m²)', r => num(r.res.mass.gf_haupt + r.res.mass.gf_neben, 1)],
   ['Grundfläche Hauptgebäude (m²)', r => num(r.res.mass.gf_haupt, 1)],
@@ -81,6 +92,8 @@ const KENNWERTE: [string, (r: Row) => string][] = [
   ['Vollgeschosse', r => vgText(r.res)],
   ['Geschosse Hauptgebäude', r => r.res.bodies.filter(b => b.geschosse.length).map(b => b.geschosse.map(g => g.name).join(', ')).join(' / ') || '–'],
   ['Wandhöhe max. (m)', r => num(Math.max(0, ...r.res.bodies.map(b => b.wandhoehe)))],
+  ['Höchster Punkt (m ü. NHN)', r => r.res.bodies.length ? num(Math.max(...r.res.bodies.map(b => b.first))) : '–'],
+  ['Bis zur max. Bebauungshöhe (m)', r => hoehenLuft(r.res)],
   ['Kleinster Abstand zur Grenze (m)', r => num(minAbstand(r.res))],
   ['Verstöße', r => String(r.res.verstoesse)],
   ['Nicht geprüft', r => String(r.res.ungeprueft)],

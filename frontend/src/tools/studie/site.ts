@@ -5,9 +5,9 @@ import { toRaw } from 'vue'
 import { decodeF32 } from '../../geo'
 import type { Scene } from '../../stores/umgebung'
 import type { Project } from '../../api/client'
-import { area, inside, type P, type Ring } from '../../rules/geometry'
-import type { Baurecht, Body, BodyType, Site } from '../../rules/engine'
-import { corners } from '../../rules/engine'
+import { area, distToRing, inside, type P, type Ring } from '../../rules/geometry'
+import type { Baurecht, Body, BodyType, Hoehenbegrenzung, Site } from '../../rules/engine'
+import { corners, hoehenOf } from '../../rules/engine'
 import { sid } from '../../rules/storeys'
 
 export type Terrain = (x: number, y: number) => number | null
@@ -29,7 +29,7 @@ export function terrainSampler(scene: Scene): Terrain {
   }
 }
 
-export function buildSite(scene: Scene, p: Project, terrain: Terrain): Site {
+export function buildSite(scene: Scene, p: Project, terrain: Terrain, hidden: string[] = []): Site {
   // Szene ohne Vue-Proxy: die Grenzprüfung liest die Umringe beim Ziehen sehr oft
   const s = toRaw(scene)
   const own = s.flurstuecke.find(f => f.eigen)
@@ -41,7 +41,19 @@ export function buildSite(scene: Scene, p: Project, terrain: Terrain): Site {
     parcelArea: p.data.grundstueck.flaeche_amtlich ?? geo,
     neighbours: s.flurstuecke.filter(f => !f.eigen).map(f => ({ id: f.id, nummer: f.nummer, ring: f.ring })),
     publicAreas: s.nutzung ? s.nutzung.filter(n => n.oeffentlich).flatMap(n => n.ring) : null,
+    umgebung: umgebungsHaeuser(s, parcel, hidden),
   }
+}
+
+/** Nachbarhäuser mit Trauf- und Firsthöhe und Abstand zum Grundstück (0 = auf dem Grundstück) */
+function umgebungsHaeuser(s: Scene, parcel: Ring[] | null, hidden: string[]) {
+  if (!parcel) return []
+  return s.gebaeude.filter(g => !hidden.includes(g.id) && Number.isFinite(g.first) && g.first > 0).map(g => {
+    const pts: P[] = g.umring?.length ? g.umring : [g.mitte]
+    let d = Infinity
+    for (const q of pts) for (const r of parcel) d = Math.min(d, inside(q, r) ? 0 : distToRing(q, r))
+    return { id: g.id, first: g.first, traufe: g.traufe, abstand: d, adresse: g.adresse || undefined }
+  })
 }
 
 export function parcelCenter(s: Scene): P {
@@ -166,4 +178,14 @@ export function streetView(b: Body, pub: Ring[] | null): 'N' | 'O' | 'S' | 'W' {
   const dx = e[0] - a[0], dy = e[1] - a[1]
   const n: P = [dy, -dx]
   return Math.abs(n[0]) > Math.abs(n[1]) ? (n[0] > 0 ? 'O' : 'W') : (n[1] > 0 ? 'N' : 'S')
+}
+
+/** Höhenbegrenzung des Grundstücks: am Projekt gespeichert, sonst alte Einträge der Variante */
+export function grundstueckHoehen(p: Project | null, br: Baurecht): Hoehenbegrenzung {
+  return p?.data.hoehen ?? hoehenOf(br)
+}
+
+/** Baurecht der Variante mit der Höhenbegrenzung des Grundstücks */
+export function mitGrundstueck(p: Project | null, br: Baurecht): Baurecht {
+  return { ...br, hoehen: grundstueckHoehen(p, br) }
 }

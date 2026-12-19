@@ -1,3 +1,4 @@
+import type { Hoehenbegrenzung } from '../rules/engine'
 // Dünne Hülle um fetch. Fehler des Backends kommen als { detail, quelle }.
 export class ApiError extends Error {
   constructor(message: string, public quelle?: string, public status?: number) { super(message) }
@@ -43,6 +44,7 @@ export interface Project {
     umgriff: [number, number, number, number]
     nullpunkt: { E: number; N: number; H: number | null }
     grundstueck: { id: string; lage: string; flaeche_amtlich: number | null; flaeche_geometrie: number }
+    hoehen?: Hoehenbegrenzung      // maximale Bebauungshöhe des Grundstücks
   }
 }
 

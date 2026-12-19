@@ -37,9 +37,39 @@ export interface Baurecht {
   wandhoehe_max_nhn: number | null
   firsthoehe_max_nhn: number | null
   tiefe_satzung_faktor: number | null   // abweichende Tiefe aus Satzung (Faktor auf H)
+  hoehen?: Hoehenbegrenzung | null      // je Grundstück (am Projekt gespeichert), ersetzt wandhoehe_/firsthoehe_max_nhn
   baugrenzen: Ring[]
   baulinien: P[][]
   sperrflaechen: Ring[]
+}
+
+/** Maximale Bebauungshöhe des Grundstücks (z. B. aus dem Bebauungsplan) */
+export type HoehenBezug = 'nhn' | 'punkt' | 'gelaende'
+export interface Hoehenbegrenzung {
+  gh_max: number | null        // Gebäudehöhe: höchster Punkt (First, Attika, Staffelgeschoss)
+  th_max: number | null        // Wand- bzw. Traufhöhe: Oberkante Wand
+  bezug: HoehenBezug           // nhn = absolut, punkt = über Bezugshöhe, gelaende = über mittlerem Gelände am Gebäude
+  bezugshoehe: number | null   // m ü. NHN, nur bei bezug 'punkt'
+  bezug_text: string           // Bezugspunkt laut Plan, z. B. Straßenachse vor dem Grundstück
+  // ohne eingetragenen Wert: höchstes Nachbarhaus im Umkreis als Orientierung (Einfügen nach § 34 BauGB)
+  umgebung?: UmgebungsModus
+  umgebung_radius?: number     // m um das Grundstück, Standard 50
+}
+export type UmgebungsModus = 'hinweis' | 'verstoss' | 'aus'
+export const UMGEBUNG_LABEL: Record<UmgebungsModus, string> = { hinweis: 'als Hinweis', verstoss: 'als Verstoß', aus: 'nicht verwenden' }
+export const UMGEBUNG_RADIUS = 50
+export const leereHoehen = (): Hoehenbegrenzung => ({ gh_max: null, th_max: null, bezug: 'nhn', bezugshoehe: null, bezug_text: '', umgebung: 'hinweis', umgebung_radius: UMGEBUNG_RADIUS })
+export const BEZUG_LABEL: Record<HoehenBezug, string> = { nhn: 'm ü. NHN', punkt: 'über Bezugspunkt', gelaende: 'über Gelände (Mittel am Gebäude)' }
+
+/** Höhenbegrenzung aus dem Baurecht, alte Einträge (Wand-/Firsthöhe je Variante, m ü. NHN) umgewandelt */
+export function hoehenOf(br: Baurecht): Hoehenbegrenzung {
+  if (br.hoehen) return br.hoehen
+  return { ...leereHoehen(), gh_max: br.firsthoehe_max_nhn ?? null, th_max: br.wandhoehe_max_nhn ?? null }
+}
+
+/** Bezugshöhe in m ü. NHN für einen Körper, null = unbekannt */
+export function hoehenBezug(h: Hoehenbegrenzung, gelaendeMittel: number | null): number | null {
+  return h.bezug === 'nhn' ? 0 : h.bezug === 'punkt' ? h.bezugshoehe : gelaendeMittel
 }
 
 export interface RuleConfig {
@@ -62,6 +92,16 @@ export interface Site {
   parcelArea: number | null                           // amtliche Fläche, sonst Geometrie
   neighbours: { id: string; nummer: string; ring: Ring[] }[]
   publicAreas: Ring[] | null                          // null = Nutzung unbekannt
+  umgebung?: Umgebungshaus[]                          // Nachbarhäuser mit Höhen (LoD2), ohne ausgeblendete
+}
+export interface Umgebungshaus { id: string; first: number; traufe: number; abstand: number; adresse?: string }
+
+/** Höchstes Haus im Umkreis um das Grundstück, null = keine Daten */
+export function umgebungsHoehe(site: Site, radius: number): { first: number; traufe: number; id: string; adresse?: string; radius: number } | null {
+  const l = (site.umgebung ?? []).filter(h => h.abstand <= radius)
+  if (!l.length) return null
+  const top = l.reduce((a, h) => (h.first > a.first ? h : a), l[0])
+  return { first: top.first, traufe: Math.max(...l.map(h => h.traufe)), id: top.id, adresse: top.adresse, radius }
 }
 
 export type Status = 'ok' | 'verstoss' | 'nicht_geprueft'
@@ -93,7 +133,8 @@ export interface BodyMetrics {
   unterbauung: number                                  // Kellerfläche außerhalb des Hauses (GRZ II, § 19 Abs. 4 BauNVO)
   keller_frei: { richtung: string; hoehe: number }[]   // wie weit die Kellerwand je Seite aus dem Gelände ragt
   oberkante_wand: number; first: number
-  gelaende_min: number | null; gelaende_max: number | null
+  gelaende_min: number | null; gelaende_max: number | null; gelaende_mittel: number | null
+  gh_max_nhn: number | null; th_max_nhn: number | null   // zulässige Höhen für diesen Körper in m ü. NHN
   ueber_hoechstem: number | null; sockel: number | null
 }
 
@@ -101,6 +142,7 @@ export interface Result {
   walls: WallResult[]
   bodies: BodyMetrics[]
   findings: Finding[]
+  umgebung: { first: number; traufe: number; id: string; adresse?: string; radius: number; verstoss: boolean } | null   // Orientierung ohne B-Plan-Wert
   mass: {
     grundstueck: number | null; gf_haupt: number; gf_neben: number; geschossflaeche: number; bri: number; unterbauung: number
     grz: number | null; grz_neben: number | null; gfz: number | null
@@ -189,6 +231,7 @@ export function requiredDepth(h: number, f: number, min: number): number {
 export function evaluate(bodies: Body[], site: Site, br: Baurecht, cfg: RuleConfig): Result {
   const walls: WallResult[] = []
   const findings: Finding[] = []
+  const hb = hoehenOf(br)
   const metrics: BodyMetrics[] = []
   const { f: factor, quelle: fQuelle } = depthFactor(cfg, br)
   const neighbourRings = site.neighbours.flatMap(n => n.ring.map(r => ({ id: n.id, nummer: n.nummer, r })))
@@ -224,7 +267,7 @@ export function evaluate(bodies: Body[], site: Site, br: Baurecht, cfg: RuleConf
       geschosse: sm, vollgeschosse: vgSm.length, vollgeschosse_offen: sm.filter(s => s.vollgeschoss === null).length,
       unterbauung, keller_frei: [],
       oberkante_wand: top, first: top + dh,
-      gelaende_min: gmin, gelaende_max: gmax,
+      gelaende_min: gmin, gelaende_max: gmax, gelaende_mittel: gmean, ...grenzenNhn(hb, gmean),
       ueber_hoechstem: gmax !== null ? b.nullhoehe - gmax : null, sockel: gmin !== null ? b.nullhoehe - gmin : null,
     })
 
@@ -506,22 +549,54 @@ export function evaluate(bodies: Body[], site: Site, br: Baurecht, cfg: RuleConf
     else if (m.vollgeschosse_offen && m.vollgeschosse + m.vollgeschosse_offen > br.vollgeschosse_max)
       findings.push({ status: 'nicht_geprueft', bodies: [m.id], text: `${name(m.id)}: Zahl der Vollgeschosse nicht sicher (${m.vollgeschosse} bis ${m.vollgeschosse + m.vollgeschosse_offen}), zulässig ${br.vollgeschosse_max}.` })
   }
-  const hm = (label: string, val: (m: BodyMetrics) => number, max: number | null) => {
-    if (max === null) { findings.push({ status: 'nicht_geprueft', text: `${label}: nicht eingetragen, nicht geprüft.` }); return }
-    for (const m of haupt) if (val(m) > max + 0.005)
-      findings.push({ status: 'verstoss', bodies: [m.id], text: `${name(m.id)}: ${label} ${fmt(val(m))} m ü. NHN, zulässig ${fmt(max)}.` })
+  // maximale Bebauungshöhe des Grundstücks: gilt für alle Baukörper
+  let umgebung: Result['umgebung'] = null
+  if (hb.gh_max === null && hb.th_max === null) {
+    const modus = hb.umgebung ?? 'hinweis'
+    const u = modus === 'aus' ? null : umgebungsHoehe(site, hb.umgebung_radius ?? UMGEBUNG_RADIUS)
+    if (!u) findings.push({ status: 'nicht_geprueft', text: 'Maximale Bebauungshöhe: nicht eingetragen, nicht geprüft.' })
+    else {
+      umgebung = { ...u, verstoss: modus === 'verstoss' }
+      const wer = `höchstes Nachbarhaus im Umkreis von ${fmt(u.radius, 0)} m${u.adresse ? ` (${u.adresse})` : ''}: First ${fmt(u.first)} m ü. NHN`
+      const zuHoch = metrics.filter(m => m.first > u.first + 0.005)
+      for (const m of zuHoch) findings.push({
+        status: modus === 'verstoss' ? 'verstoss' : 'nicht_geprueft', bodies: [m.id],
+        text: `${name(m.id)}: höchster Punkt ${fmt(m.first)} m ü. NHN liegt ${fmt(m.first - u.first)} m über dem ${wer}. Ohne Bebauungsplan muss sich die Höhe nach § 34 BauGB in die Umgebung einfügen.`,
+      })
+      if (!zuHoch.length) findings.push({ status: 'nicht_geprueft', text: `Maximale Bebauungshöhe: kein Bebauungsplan-Wert eingetragen. Orientierung an der Umgebung (§ 34 BauGB): ${wer}, der Entwurf liegt darunter.` })
+    }
+  } else for (const m of metrics) {
+    const ref = hoehenBezug(hb, m.gelaende_mittel)
+    if (ref === null) {
+      findings.push({ status: 'nicht_geprueft', bodies: [m.id], text: `${name(m.id)}: Bebauungshöhe nicht geprüft, ${hb.bezug === 'punkt' ? 'Höhe des Bezugspunkts fehlt' : 'Gelände am Gebäude unbekannt'}.` })
+      continue
+    }
+    hoeheCheck(findings, name(m.id), 'Gebäudehöhe', m.first, m.gh_max_nhn, hb, ref, m.id)
+    hoeheCheck(findings, name(m.id), 'Wandhöhe (Oberkante Wand)', m.oberkante_wand, m.th_max_nhn, hb, ref, m.id)
   }
-  hm('Wandhöhe (Oberkante Wand)', m => m.oberkante_wand, br.wandhoehe_max_nhn)
-  hm('Firsthöhe', m => m.first, br.firsthoehe_max_nhn)
 
   for (const h of cfg.hinweise) findings.push({ status: 'nicht_geprueft', text: h })
   if (!cfg.abgeglichen) findings.unshift({ status: 'nicht_geprueft', text: `Regeln ${cfg.name} (${cfg.paragraf}) sind nicht mit dem aktuellen Gesetzestext abgeglichen.` })
 
   return {
-    walls, bodies: metrics, findings, mass,
+    walls, bodies: metrics, findings, umgebung, mass,
     verstoesse: findings.filter(f => f.status === 'verstoss').length,
     ungeprueft: findings.filter(f => f.status === 'nicht_geprueft').length,
   }
+}
+
+function grenzenNhn(h: Hoehenbegrenzung, gmean: number | null) {
+  const ref = hoehenBezug(h, gmean)
+  return { gh_max_nhn: h.gh_max === null || ref === null ? null : ref + h.gh_max, th_max_nhn: h.th_max === null || ref === null ? null : ref + h.th_max }
+}
+
+function hoeheCheck(findings: Finding[], wer: string, label: string, ist: number, max: number | null, h: Hoehenbegrenzung, ref: number, id: string) {
+  if (max === null || ist <= max + 0.005) return
+  const um = `überschritten um ${fmt(ist - max)} m`
+  const text = h.bezug === 'nhn'
+    ? `${wer}: ${label} ${fmt(ist)} m ü. NHN, zulässig ${fmt(max)} m ü. NHN, ${um}.`
+    : `${wer}: ${label} ${fmt(ist - ref)} m ${h.bezug === 'punkt' ? 'über Bezugspunkt' : 'über Gelände'} (${fmt(ist)} m ü. NHN), zulässig ${fmt(max - ref)} m (${fmt(max)} m ü. NHN), ${um}.`
+  findings.push({ status: 'verstoss', bodies: [id], text })
 }
 
 export function massDerNutzung(A: number | null, gfHaupt: number, gfNeben: number, geschossflaeche: number) {

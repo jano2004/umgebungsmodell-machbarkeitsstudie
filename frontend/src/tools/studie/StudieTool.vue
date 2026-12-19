@@ -14,10 +14,10 @@ import { api } from '../../api/client'
 import { datum, LAND, m, m2, nhn, num } from '../../format'
 import NW from '../../rules/config/NW.json'
 import RP from '../../rules/config/RP.json'
-import { type Baurecht, type Body, type BodyType, corners, evaluate, type RuleConfig, wallHeightFromStoreys } from '../../rules/engine'
+import { type Baurecht, BEZUG_LABEL, type Body, UMGEBUNG_LABEL, UMGEBUNG_RADIUS, type UmgebungsModus, type BodyType, corners, evaluate, type Hoehenbegrenzung, type HoehenBezug, hoehenBezug, type RuleConfig, wallHeightFromStoreys } from '../../rules/engine'
 import { inside, type P } from '../../rules/geometry'
 import { autoName, KIND_LABEL, newStorey, sortStoreys, type Storey, type StoreyKind, type StoreyMetrics } from '../../rules/storeys'
-import { buildSite, type Geschoss, newBody, parcelCenter, streetWall as streetWall0, terrainSampler, terrainUnder, TYP_LABEL } from './site'
+import { buildSite, type Geschoss, grundstueckHoehen, mitGrundstueck, newBody, parcelCenter, streetWall as streetWall0, terrainSampler, terrainUnder, TYP_LABEL } from './site'
 
 const CONFIGS: Record<string, RuleConfig> = { NW: NW as unknown as RuleConfig, RP: RP as unknown as RuleConfig }
 
@@ -51,8 +51,11 @@ const scene = computed(() => us.scene)
 const cfg = computed(() => project.value ? CONFIGS[project.value.bundesland] ?? null : null)
 const ownInScene = computed(() => !!scene.value?.flurstuecke.some(f => f.eigen))
 const terrain = computed(() => scene.value ? terrainSampler(scene.value) : null)
-const site = computed(() => scene.value && project.value && terrain.value ? buildSite(scene.value, project.value, terrain.value) : null)
-const result = computed(() => site.value && cfg.value ? evaluate(st.data.koerper, site.value, st.data.baurecht, cfg.value) : null)
+const site = computed(() => scene.value && project.value && terrain.value ? buildSite(scene.value, project.value, terrain.value, us.hidden) : null)
+// Baurecht der Variante plus maximale Bebauungshöhe des Grundstücks (am Projekt, gilt für alle Varianten)
+const hoehen = computed(() => grundstueckHoehen(project.value, st.data.baurecht))
+const brEval = computed(() => mitGrundstueck(project.value, st.data.baurecht))
+const result = computed(() => site.value && cfg.value ? evaluate(st.data.koerper, site.value, brEval.value, cfg.value) : null)
 const sel = computed(() => st.selectedBody)
 const sectionLine = computed(() => {
   if (!scene.value || !(schnittOpen.value || popupTarget.value)) return null
@@ -204,6 +207,27 @@ function onDrag(id: string, patch: Partial<Body>) {
 // ------------------------------------------------------------------ Baurecht
 
 function setR<K extends keyof Baurecht>(key: K, v: Baurecht[K]) { st.change(d => { d.baurecht[key] = v }) }
+/** Höhenbegrenzung am Projekt ändern (alle Varianten) */
+function setH<K extends keyof Hoehenbegrenzung>(key: K, v: Hoehenbegrenzung[K]) {
+  if (!project.value) return
+  ps.patch(project.value.id, { hoehen: { ...hoehen.value, [key]: v } })
+}
+/** Bezugshöhe aus dem mittleren Gelände am Hauptgebäude übernehmen */
+function bezugAusGelaende() {
+  const main = result.value?.bodies.find(m => st.data.koerper.find(b => b.id === m.id)?.typ === 'haupt')
+  if (main?.gelaende_mittel != null) setH('bezugshoehe', Math.round(main.gelaende_mittel * 100) / 100)
+}
+const hUnit = computed(() => hoehen.value.bezug === 'nhn' ? 'm ü. NHN' : 'm')
+/** Zulässige Höhen des gewählten Körpers mit Luft nach oben */
+const selGrenze = computed(() => {
+  const m = selMetrics.value; if (!m) return null
+  const h = hoehen.value, ref = hoehenBezug(h, m.gelaende_mittel)
+  const rel = (z: number) => h.bezug === 'nhn' || ref === null ? '' : ` (${num(z - ref)} m ${h.bezug === 'punkt' ? 'über Bezugspunkt' : 'über Gelände'})`
+  const luft = m.gh_max_nhn !== null ? m.gh_max_nhn - m.first : m.th_max_nhn !== null ? m.th_max_nhn - m.oberkante_wand : null
+  const u = result.value?.umgebung
+  const umgZuHoch = u && m.gh_max_nhn === null && m.th_max_nhn === null && m.first > u.first + 0.005 ? m.first - u.first : null
+  return { gh: m.gh_max_nhn, th: m.th_max_nhn, rel, luft, offen: (h.gh_max !== null || h.th_max !== null) && ref === null, umgZuHoch, umg: u }
+})
 const drawMode = ref<DrawMode>(null)
 const drawPts = ref<P[]>([])
 const DRAW_LABEL: Record<Exclude<DrawMode, null>, string> = { baugrenzen: 'Baugrenze', baulinien: 'Baulinie', sperrflaechen: 'Sperrfläche' }
@@ -295,7 +319,7 @@ const GEBIET: [Baurecht['gebietstyp'], string][] = [['regel', 'Allgemein (Wohn-,
           </div>
           <StudyView v-if="scene && terrain && ownInScene" ref="view" class="v3d" :scene="scene" :hidden="us.hidden" :terrain="terrain"
                      :layers="layers" :section-line="sectionLine" :luftbild-url="luftbildUrl" @luftbild="ok => (luftbildFehler = !ok)"
-                     :bodies="st.data.koerper" :selected="st.selected" :result="result" :baurecht="st.data.baurecht"
+                     :bodies="st.data.koerper" :selected="st.selected" :result="result" :baurecht="brEval"
                      :draw-mode="drawMode" :draw-pts="drawPts"
                      @select="id => (st.selected = id)" @dragstart="st.beginDrag()" @drag="onDrag" @dragend="st.endDrag()"
                      @point="addPoint" @finish="finishDraw" />
@@ -466,8 +490,13 @@ const GEBIET: [Baurecht['gebietstyp'], string][] = [['regel', 'Allgemein (Wohn-,
                 <tr><td>Gelände unter dem Baukörper</td><td>{{ num(selMetrics.gelaende_min) }} bis {{ nhn(selMetrics.gelaende_max) }}</td></tr>
                 <tr><td>Sockel (±0,00 über tiefstem Gelände)</td><td>{{ m(selMetrics.sockel) }}</td></tr>
                 <tr><td>Wandhöhe</td><td>{{ m(selMetrics.wandhoehe) }}<span v-if="sel.wandhoehe !== null" class="muted"> (aus Geschossen {{ m(selMetrics.wandhoehe_aus_geschossen) }})</span></td></tr>
-                <tr><td>Oberkante Wand</td><td>{{ nhn(selMetrics.oberkante_wand) }}</td></tr>
-                <tr v-if="sel.dach.form !== 'flach'"><td>First</td><td>{{ nhn(selMetrics.first) }}</td></tr>
+                <tr><td>Oberkante Wand</td><td>{{ nhn(selMetrics.oberkante_wand) }}<span v-if="selGrenze?.th != null" class="muted" :class="{ v: selMetrics.oberkante_wand > selGrenze.th + 0.005 }"> / zul. {{ num(selGrenze.th) }}</span></td></tr>
+                <tr><td>{{ sel.dach.form !== 'flach' ? 'First (höchster Punkt)' : 'Höchster Punkt' }}</td><td>{{ nhn(selMetrics.first) }}<span v-if="selGrenze?.gh != null" class="muted" :class="{ v: selMetrics.first > selGrenze.gh + 0.005 }"> / zul. {{ num(selGrenze.gh) }}</span></td></tr>
+                <tr v-if="selGrenze && selGrenze.luft !== null"><td>Bis zur maximalen Höhe</td>
+                  <td :class="{ v: selGrenze.luft < -0.005 }">{{ selGrenze.luft >= -0.005 ? `noch ${m(selGrenze.luft)} Luft` : `${m(-selGrenze.luft)} zu hoch` }}</td></tr>
+                <tr v-else-if="selGrenze?.offen"><td>Bis zur maximalen Höhe</td><td class="muted">nicht geprüft (Bezug fehlt)</td></tr>
+                <tr v-else-if="selGrenze?.umgZuHoch != null"><td>Über dem höchsten Nachbarhaus (§ 34)</td>
+                  <td :class="selGrenze.umg?.verstoss ? 'v' : 'p'">{{ m(selGrenze.umgZuHoch) }} höher als First {{ num(selGrenze.umg!.first) }}</td></tr>
                 <tr><td>Grundfläche</td><td>{{ m2(selMetrics.grundflaeche, 2) }}</td></tr>
                 <tr v-if="sel.typ === 'haupt'"><td>Vollgeschosse</td><td>{{ selMetrics.vollgeschosse }}<span v-if="selMetrics.vollgeschosse_offen" class="muted"> (+{{ selMetrics.vollgeschosse_offen }} nicht geprüft)</span></td></tr>
                 <tr v-if="sel.typ === 'haupt'"><td>Geschossfläche (Vollgeschosse)</td><td>{{ m2(selMetrics.geschossflaeche, 2) }}</td></tr>
@@ -539,9 +568,34 @@ const GEBIET: [Baurecht['gebietstyp'], string][] = [['regel', 'Allgemein (Wohn-,
                 <label class="field">GFZ zulässig<NumField :model-value="st.data.baurecht.gfz_max" nullable placeholder="nicht eingetragen" @update:model-value="v => setR('gfz_max', v)" /></label>
                 <label class="field">Vollgeschosse höchstens<NumField :model-value="st.data.baurecht.vollgeschosse_max" :digits="0" nullable placeholder="nicht eingetragen" @update:model-value="v => setR('vollgeschosse_max', v)" /></label>
                 <span />
-                <label class="field">Wandhöhe höchstens<NumField :model-value="st.data.baurecht.wandhoehe_max_nhn" unit="m ü. NHN" nullable placeholder="–" @update:model-value="v => setR('wandhoehe_max_nhn', v)" /></label>
-                <label class="field">Firsthöhe höchstens<NumField :model-value="st.data.baurecht.firsthoehe_max_nhn" unit="m ü. NHN" nullable placeholder="–" @update:model-value="v => setR('firsthoehe_max_nhn', v)" /></label>
               </div>
+            </section>
+            <section>
+              <h2>Maximale Bebauungshöhe</h2>
+              <p class="muted small">Gilt für das Grundstück und damit für alle Varianten und alle Baukörper. Gebäudehöhe = höchster Punkt (First, Attika, Staffelgeschoss), Wandhöhe = Oberkante Wand.</p>
+              <div class="form">
+                <label class="field">Bezug
+                  <select :value="hoehen.bezug" @change="setH('bezug', ($event.target as HTMLSelectElement).value as HoehenBezug)">
+                    <option v-for="(l, k) in BEZUG_LABEL" :key="k" :value="k">{{ l }}</option>
+                  </select></label>
+                <span />
+                <label class="field">Gebäudehöhe höchstens<NumField :model-value="hoehen.gh_max" :unit="hUnit" nullable placeholder="nicht eingetragen" @update:model-value="v => setH('gh_max', v)" /></label>
+                <label class="field">Wandhöhe höchstens<NumField :model-value="hoehen.th_max" :unit="hUnit" nullable placeholder="nicht eingetragen" @update:model-value="v => setH('th_max', v)" /></label>
+                <template v-if="hoehen.bezug === 'punkt'">
+                  <label class="field">Höhe Bezugspunkt<NumField :model-value="hoehen.bezugshoehe" unit="m ü. NHN" nullable placeholder="fehlt" @update:model-value="v => setH('bezugshoehe', v)" /></label>
+                  <div class="field"><span>&nbsp;</span><button title="Mittleres Gelände am Hauptgebäude übernehmen" @click="bezugAusGelaende">Gelände übernehmen</button></div>
+                  <label class="field wide">Bezugspunkt laut Plan<input :value="hoehen.bezug_text" placeholder="z. B. Mitte Straßenachse vor dem Grundstück" @change="setH('bezug_text', ($event.target as HTMLInputElement).value)" /></label>
+                </template>
+              </div>
+              <p class="muted small">Ohne Eintrag (kein Bebauungsplan) vergleicht die App mit dem höchsten Nachbarhaus im Umkreis. Nach § 34 BauGB muss sich der Bau in die Umgebung einfügen.</p>
+              <div class="form">
+                <label class="field">Höchstes Nachbarhaus
+                  <select :value="hoehen.umgebung ?? 'hinweis'" @change="setH('umgebung', ($event.target as HTMLSelectElement).value as UmgebungsModus)">
+                    <option v-for="(l, k) in UMGEBUNG_LABEL" :key="k" :value="k">{{ l }}</option>
+                  </select></label>
+                <label class="field">Umkreis um das Grundstück<NumField :model-value="hoehen.umgebung_radius ?? UMGEBUNG_RADIUS" unit="m" :digits="0" @update:model-value="v => setH('umgebung_radius', v ?? UMGEBUNG_RADIUS)" /></label>
+              </div>
+              <p v-if="result?.umgebung && hoehen.gh_max === null && hoehen.th_max === null" class="muted small">Höchstes Nachbarhaus im Umkreis: First {{ nhn(result.umgebung.first) }}{{ result.umgebung.adresse ? `, ${result.umgebung.adresse}` : '' }}.</p>
             </section>
             <section>
               <h2>Baugrenzen, Baulinien, Sperrflächen</h2>
@@ -625,6 +679,8 @@ const GEBIET: [Baurecht['gebietstyp'], string][] = [['regel', 'Allgemein (Wohn-,
 .result.bad strong { color: var(--violation); }
 .findings { margin: 0; padding-left: 16px; font-size: 11px; }
 .findings li.v { color: var(--violation); }
+.kv .v { color: var(--violation); }
+.kv .p { color: #b36200; }
 .tabs { display: flex; border-bottom: 1px solid #000; }
 .tabs button { flex: 1; border: none; border-right: 1px solid var(--line); padding: 6px; }
 .tabs button:last-child { border-right: none; }
