@@ -8,11 +8,14 @@ Rechner, ohne Login, ohne Cloud, ohne kostenpflichtige API.
 
 | Version | Stand | Mac | Windows |
 |---|---|---|---|
-| **0.7.1** (aktuell) | 19.12.2026 | [Mac herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.7.1/umgebungsmodell-machbarkeitsstudie-mac.zip) | [Windows herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.7.1/umgebungsmodell-machbarkeitsstudie-windows.zip) |
+| **0.8.0** (aktuell) | 19.12.2026 | [Mac herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.8.0/umgebungsmodell-machbarkeitsstudie-mac.zip) | [Windows herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.8.0/umgebungsmodell-machbarkeitsstudie-windows.zip) |
+| 0.7.1 | 19.12.2026 | [Mac herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.7.1/umgebungsmodell-machbarkeitsstudie-mac.zip) | [Windows herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.7.1/umgebungsmodell-machbarkeitsstudie-windows.zip) |
 | 0.7.0 | 19.12.2026 | [Mac herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.7.0/umgebungsmodell-machbarkeitsstudie-mac.zip) | [Windows herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.7.0/umgebungsmodell-machbarkeitsstudie-windows.zip) |
 | 0.6.2 | 19.12.2026 | [Mac herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.6.2/umgebungsmodell-machbarkeitsstudie-mac.zip) | [Windows herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.6.2/umgebungsmodell-machbarkeitsstudie-windows.zip) |
 | 0.6.1 | 18.12.2026 | [Mac herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.6.1/umgebungsmodell-machbarkeitsstudie-mac.zip) | [Windows herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.6.1/umgebungsmodell-machbarkeitsstudie-windows.zip) |
 | 0.6.0 | 18.12.2026 | [ZIP (beide)](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/archive/refs/tags/v0.6.0.zip) | [ZIP (beide)](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/archive/refs/tags/v0.6.0.zip) |
+
+**Neu in 0.8.0:** Nachbarbebauung in Schnitten und Ansichten. Nachbarhäuser, die die Schnittlinie trifft, werden exakt aus den amtlichen LoD2-Daten geschnitten, die Bebauung dahinter erscheint blass. Neue Ansicht mit Höhenkoten (OK Wand, First, ±0,00 und First/Traufe der Nachbarn), Gelände und Grundstücksgrenzen. Blicktiefe wählbar (aus, 15, 30, 60, 100 m). Auswertung und PDF enthalten zusätzlich eine Straßenansicht je Variante.
 
 **Neu in 0.7.1:** Kellergeschoss mit eigenem Grundriss (je Wand größer oder kleiner als das Haus). Die App zeigt, ob es nach § 2 Abs. 5 BauO NRW Keller bleibt oder oberirdisch wird, wie weit die Kellerwände aus dem Gelände ragen, und rechnet die Unterbauung außerhalb des Hauses in die GRZ mit Nebenanlagen (§ 19 Abs. 4 BauNVO). Abstandsflächen werden sofort rot, sobald ein Stück über eine Nachbargrenze ragt. Ziehen in 3D und Schnitt deutlich flüssiger.
 
@@ -31,6 +34,8 @@ Rechner, ohne Login, ohne Cloud, ohne kostenpflichtige API.
 - Rückgängig/Wiederholen: Strg/⌘ + Z, Strg/⌘ + Umschalt + Z. Entf löscht den gewählten Körper.
 - Schnitt (mittlere Spalte): quer, längs oder Nord/Ost/Süd/West durch den gewählten Körper, auch im eigenen
   Fenster. Körper im Schnitt waagerecht ziehen, grünes Dreieck hebt ±0,00.
+- Schnitt oder Ansicht oben in der Leiste umschalten. „Tiefe“ legt fest, wie weit die Bebauung hinter der
+  Ebene gezeigt wird. Die Ansicht liegt 1 m vor dem Grundstück und zeigt alles dahinter.
 - Ebenen in 3D: Abstandsflächen, Nachbarn, Flurstücke, Höhenlinien, Luftbild, Schatten (schematische Sonne).
 - Auswertung: Varianten nebeneinander, Export als CSV (Excel, deutsches Zahlenformat) und PDF.
 - Gespeichert wird automatisch. „Neue Variante“ kopiert die aktuelle Variante.
