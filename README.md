@@ -8,16 +8,21 @@ Rechner, ohne Login, ohne Cloud, ohne kostenpflichtige API.
 
 | Version | Stand | Mac | Windows |
 |---|---|---|---|
-| **0.6.2** (aktuell) | 19.12.2026 | [Mac herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.6.2/umgebungsmodell-machbarkeitsstudie-mac.zip) | [Windows herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.6.2/umgebungsmodell-machbarkeitsstudie-windows.zip) |
+| **0.7.0** (aktuell) | 19.12.2026 | [Mac herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.7.0/umgebungsmodell-machbarkeitsstudie-mac.zip) | [Windows herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.7.0/umgebungsmodell-machbarkeitsstudie-windows.zip) |
+| 0.6.2 | 19.12.2026 | [Mac herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.6.2/umgebungsmodell-machbarkeitsstudie-mac.zip) | [Windows herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.6.2/umgebungsmodell-machbarkeitsstudie-windows.zip) |
 | 0.6.1 | 18.12.2026 | [Mac herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.6.1/umgebungsmodell-machbarkeitsstudie-mac.zip) | [Windows herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.6.1/umgebungsmodell-machbarkeitsstudie-windows.zip) |
 | 0.6.0 | 18.12.2026 | [ZIP (beide)](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/archive/refs/tags/v0.6.0.zip) | [ZIP (beide)](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/archive/refs/tags/v0.6.0.zip) |
 
+**Neu in 0.7.0:** Geschosse einzeln planen. Jeder Baukörper hat eine Geschossliste (UG, EG, OGs, Staffel- oder Dachgeschoss) mit eigener Höhe, das Staffelgeschoss mit Rücksprung je Wand. Vollgeschoss-Prüfung nach BauO NRW, Geschossflächen je Geschoss in Auswertung, CSV und PDF. Alte Projekte werden automatisch umgewandelt.
 
 ## Machbarkeitsstudie bedienen
 
 - Baukörper ziehen: verschieben, mit gedrückter Umschalttaste nur entlang der Körperachsen.
 - Schwarze Würfel an den Wänden: Länge bzw. Breite ändern. Kugel: drehen (Umschalt: 15°-Schritte).
 - Kegel über dem Dach: Wandhöhe ziehen. Grüner Würfel: ±0,00 heben oder senken.
+- Geschosse im Panel des Baukörpers: „+ Geschoss“, „+ UG“, „+ Staffel“, „+ Dachgeschoss“, je Geschoss
+  Rohbauhöhe und lichte Höhe. Staffelgeschoss mit Rücksprung je Wand, Dachgeschoss mit Aufbau für
+  Boden und Dach. Die Wandhöhe ergibt sich aus den Geschossen.
 - Rückgängig/Wiederholen: Strg/⌘ + Z, Strg/⌘ + Umschalt + Z. Entf löscht den gewählten Körper.
 - Schnitt (mittlere Spalte): quer, längs oder Nord/Ost/Süd/West durch den gewählten Körper, auch im eigenen
   Fenster. Körper im Schnitt waagerecht ziehen, grünes Dreieck hebt ±0,00.
