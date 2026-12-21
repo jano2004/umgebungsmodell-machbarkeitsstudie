@@ -14,7 +14,7 @@ import { api } from '../../api/client'
 import { datum, LAND, m, m2, nhn, num } from '../../format'
 import NW from '../../rules/config/NW.json'
 import RP from '../../rules/config/RP.json'
-import { type Baurecht, BEZUG_LABEL, type Body, UMGEBUNG_LABEL, UMGEBUNG_RADIUS, type UmgebungsModus, type BodyType, corners, evaluate, type Hoehenbegrenzung, type HoehenBezug, hoehenBezug, type RuleConfig, wallHeightFromStoreys } from '../../rules/engine'
+import { type Baurecht, BESTAND_GESCHOSSHOEHE, BEZUG_LABEL, type Body, UMGEBUNG_LABEL, UMGEBUNG_RADIUS, type UmgebungsModus, type BodyType, corners, evaluate, type Hoehenbegrenzung, type HoehenBezug, hoehenBezug, type RuleConfig, wallHeightFromStoreys } from '../../rules/engine'
 import { inside, type P } from '../../rules/geometry'
 import { autoName, baseFromStoreys, KIND_LABEL, newStorey, staffelRuecksprungFuer, sortStoreys, type Storey, type StoreyKind, type StoreyMetrics } from '../../rules/storeys'
 import { buildSite, dachVorschlag, type Geschoss, grundstueckHoehen, neigungAus, mitGrundstueck, newBody, parcelCenter, streetWall as streetWall0, terrainSampler, terrainUnder, TYP_LABEL } from './site'
@@ -398,7 +398,7 @@ const GEBIET: [Baurecht['gebietstyp'], string][] = [['regel', 'Allgemein (Wohn-,
           <div v-else-if="scene && ownInScene" class="help">Körper ziehen: verschieben (Umschalt: entlang der Achse) · schwarze Würfel: Länge/Breite ·
             Kugel: drehen · Kegel: Wandhöhe · grüner Würfel: ±0,00</div>
           <div v-if="scene && ownInScene" class="legend">
-            <span class="sw af" />Abstandsfläche <span class="sw v" />Verstoß <span class="sw p" />nicht geprüft
+            <span class="sw af" />Abstandsfläche <span v-if="result?.bestand.length" class="sw bs" /><template v-if="result?.bestand.length">Bestand </template><span class="sw v" />Verstoß <span class="sw p" />nicht geprüft
             <span class="sw line" />Grundstück <span class="sw bg" />Baugrenze
           </div>
         </div>
@@ -605,6 +605,23 @@ const GEBIET: [Baurecht['gebietstyp'], string][] = [['regel', 'Allgemein (Wohn-,
               <p class="muted small">Rechenweg: Maus über eine Zeile halten. Längen in m.</p>
             </section>
 
+            <section v-if="result?.bestand.length">
+              <h2>Bestand auf dem Grundstück</h2>
+              <table class="grid af">
+                <thead><tr><th>Gebäude</th><th class="num">Grundfl.</th><th class="num">H Traufe</th><th class="num">Geschosse</th><th>Abstandsflächen</th></tr></thead>
+                <tbody>
+                  <tr v-for="bb in result.bestand" :key="bb.id" class="nohl">
+                    <td>{{ bb.name }}</td>
+                    <td class="num">{{ m2(bb.grundflaeche, 1) }}</td>
+                    <td class="num">{{ bb.hw === null ? '–' : num(bb.hw) }}</td>
+                    <td class="num">{{ bb.geschosse }}</td>
+                    <td :class="bb.ueberdeckt ? 'verstoss' : bb.zu_knapp ? 'nicht_geprueft' : 'ok'">{{ bb.ueberdeckt ? 'Überdeckung mit Entwurf' : bb.zu_knapp ? `${bb.zu_knapp} über die Grenze` : 'in Ordnung' }}</td>
+                  </tr>
+                </tbody>
+              </table>
+              <p class="muted small">Gebäude aus dem amtlichen 3D-Modell, die auf dem Grundstück bleiben. Abstandsflächen (in 3D blau) ab Traufe, Dach nicht angerechnet. Geschosse geschätzt mit {{ num(BESTAND_GESCHOSSHOEHE) }} m je Geschoss, sie zählen in GRZ und GFZ. Abriss: Gebäude im Umgebungsmodell ausblenden.</p>
+            </section>
+
             <section v-if="result">
               <h2>Maß der Nutzung</h2>
               <table class="kv">
@@ -613,10 +630,14 @@ const GEBIET: [Baurecht['gebietstyp'], string][] = [['regel', 'Allgemein (Wohn-,
                 <tr><td>Grundfläche Garagen, Nebenanlagen{{ result.mass.unterbauung > 0.05 ? ', Kellerunterbauung' : '' }}</td><td>{{ m2(result.mass.gf_neben, 1) }}</td></tr>
                 <tr v-if="result.mass.unterbauung > 0.05"><td class="muted">davon Kellerunterbauung (§ 19 Abs. 4 BauNVO)</td><td>{{ m2(result.mass.unterbauung, 1) }}</td></tr>
                 <tr><td>Geschossfläche</td><td>{{ m2(result.mass.geschossflaeche, 1) }}</td></tr>
+                <template v-if="result.bestand.length">
+                  <tr><td>Grundfläche Bestand (bleibt)</td><td>{{ m2(result.mass.bestand_gf, 1) }}</td></tr>
+                  <tr><td>Geschossfläche Bestand (geschätzt)</td><td>{{ m2(result.mass.bestand_gfl, 1) }}</td></tr>
+                </template>
                 <tr><td>Brutto-Rauminhalt</td><td>{{ num(result.mass.bri, 0) }} m³</td></tr>
-                <tr><td>GRZ</td><td>{{ num(result.mass.grz) }}<span class="muted"> / zul. {{ st.data.baurecht.grz_max === null ? 'nicht eingetragen' : num(st.data.baurecht.grz_max) }}</span></td></tr>
+                <tr><td>GRZ{{ result.bestand.length ? ' (mit Bestand)' : '' }}</td><td>{{ num(result.mass.grz) }}<span class="muted"> / zul. {{ st.data.baurecht.grz_max === null ? 'nicht eingetragen' : num(st.data.baurecht.grz_max) }}</span></td></tr>
                 <tr><td>GRZ mit Nebenanlagen</td><td>{{ num(result.mass.grz_neben) }}</td></tr>
-                <tr><td>GFZ</td><td>{{ num(result.mass.gfz) }}<span class="muted"> / zul. {{ st.data.baurecht.gfz_max === null ? 'nicht eingetragen' : num(st.data.baurecht.gfz_max) }}</span></td></tr>
+                <tr><td>GFZ{{ result.bestand.length ? ' (mit Bestand)' : '' }}</td><td>{{ num(result.mass.gfz) }}<span class="muted"> / zul. {{ st.data.baurecht.gfz_max === null ? 'nicht eingetragen' : num(st.data.baurecht.gfz_max) }}</span></td></tr>
               </table>
             </section>
           </div>
@@ -744,6 +765,7 @@ const GEBIET: [Baurecht['gebietstyp'], string][] = [['regel', 'Allgemein (Wohn-,
   font-size: 11px; z-index: 3; }
 .drawhint { border-color: #1565c0; display: flex; gap: 8px; align-items: center; }
 .drawhint button { padding: 1px 8px; }
+.legend .sw.bs { background: #8fb3d9; }
 .legend { position: absolute; left: 8px; bottom: 8px; background: rgba(255,255,255,.92); border: 1px solid var(--line); padding: 3px 8px;
   font-size: 11px; display: flex; align-items: center; gap: 4px; z-index: 3; }
 .sw { display: inline-block; width: 12px; height: 9px; margin-left: 8px; }

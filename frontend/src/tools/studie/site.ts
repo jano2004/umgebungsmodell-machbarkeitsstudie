@@ -6,7 +6,7 @@ import { decodeF32 } from '../../geo'
 import type { Scene } from '../../stores/umgebung'
 import type { Project } from '../../api/client'
 import { area, distToRing, inside, type P, type Ring } from '../../rules/geometry'
-import type { Baurecht, Body, BodyType, Hoehenbegrenzung, Site } from '../../rules/engine'
+import type { Baurecht, Bestandshaus, Body, BodyType, Hoehenbegrenzung, Site } from '../../rules/engine'
 import { corners, hoehenOf } from '../../rules/engine'
 import { sid } from '../../rules/storeys'
 
@@ -42,7 +42,16 @@ export function buildSite(scene: Scene, p: Project, terrain: Terrain, hidden: st
     neighbours: s.flurstuecke.filter(f => !f.eigen).map(f => ({ id: f.id, nummer: f.nummer, ring: f.ring })),
     publicAreas: s.nutzung ? s.nutzung.filter(n => n.oeffentlich).flatMap(n => n.ring) : null,
     umgebung: umgebungsHaeuser(s, parcel, hidden),
+    bestand: bestandHaeuser(s, parcel, hidden),
   }
+}
+
+/** Gebäude auf dem eigenen Grundstück, die nicht ausgeblendet (abgerissen) sind */
+function bestandHaeuser(s: Scene, parcel: Ring[] | null, hidden: string[]): Bestandshaus[] {
+  if (!parcel) return []
+  return s.gebaeude.filter(g => !hidden.includes(g.id) && (g.umring?.length ?? 0) >= 3 && Number.isFinite(g.traufe) && g.traufe > 0
+    && parcel.some(r => inside(g.mitte, r)))
+    .map(g => ({ id: g.id, ring: g.umring as P[], first: g.first, traufe: g.traufe, adresse: g.adresse || undefined }))
 }
 
 /** Nachbarhäuser mit Trauf- und Firsthöhe und Abstand zum Grundstück (0 = auf dem Grundstück) */

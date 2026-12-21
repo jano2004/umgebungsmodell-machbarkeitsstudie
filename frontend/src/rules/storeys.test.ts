@@ -224,3 +224,32 @@ describe('Dach aus Nachbarhäusern', () => {
     expect(neigungAus(body([], { dach: { form: 'sattel', neigung: 0, first: 'laengs' } }), 1, 6)).toBeCloseTo(45, 1)
   })
 })
+
+describe('Bestandsgebäude auf dem Grundstück', () => {
+  // Bestand 8 × 8 m, Traufe 6 m über Gelände (100), Satteldach, 7 m nördlich des Entwurfs
+  const ring: [number, number][] = [[-4, 12], [4, 12], [4, 20], [-4, 20]]
+  const bs = (o: Partial<Site> = {}) => site({ bestand: [{ id: 'x', ring, traufe: 106, first: 110 }], ...o })
+  it('Abstandsflächen aus der Traufe: 0,4 × 6 = 2,40 → 3 m, Geschosse geschätzt, GRZ mit Bestand', () => {
+    const r = evaluate([body([V('a'), V('b')])], bs({ parcelArea: 1000 }), baurecht(), cfg)
+    const bw = r.walls.filter(w => w.bestand)
+    expect(bw).toHaveLength(4)
+    expect(bw.every(w => Math.abs(w.noetig - 3) < 1e-6 && w.status === 'ok')).toBe(true)
+    expect(r.bestand[0].geschosse).toBe(2)
+    expect(r.mass.bestand_gf).toBeCloseTo(64, 6)
+    expect(r.mass.gf_haupt).toBeCloseTo(120, 6)
+    expect(r.mass.grz).toBe(0.18)
+    expect(r.mass.gfz).toBeCloseTo(0.37, 2)   // (240 + 128) / 1000
+  })
+  it('Entwurf zu nah: Abstandsflächen überdecken sich mit dem Bestand', () => {
+    const r = evaluate([body([V('a'), V('b')], { y: 3 })], bs(), baurecht(), cfg)   // Nordwand bei y = 8, Bestand ab y = 12
+    expect(r.findings.some(f => f.status === 'verstoss' && f.text.includes('Bestand 1') && f.text.includes('überdecken'))).toBe(true)
+    expect(r.bestand[0].ueberdeckt).toBeGreaterThan(0)
+  })
+  it('Bestand zu nah an der Grenze: Prüfpunkt, kein Verstoß', () => {
+    const parcel: [number, number][] = [[-30, -9], [30, -9], [30, 21], [-30, 21]]
+    const r = evaluate([body([V('a'), V('b')])], bs({ parcel: [parcel] }), baurecht(), cfg)
+    expect(r.bestand[0].zu_knapp).toBe(1)
+    expect(r.findings.some(f => f.status === 'nicht_geprueft' && f.text.includes('Bestandsschutz'))).toBe(true)
+    expect(r.findings.some(f => f.status === 'verstoss' && f.text.includes('Bestand'))).toBe(false)
+  })
+})

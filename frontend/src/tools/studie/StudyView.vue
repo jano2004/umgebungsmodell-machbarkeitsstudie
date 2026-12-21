@@ -47,7 +47,7 @@ const emit = defineEmits<{
 const COL = {
   gelaende: 0xeceee8, nachbar: 0xffffff, nachbarKante: 0x8a8a8a, grenze: 0xa0a0a0, eigen: 0x000000,
   wand: 0xf4f4f4, dach: 0xb9b9b9, kante: 0x555555, gewaehlt: 0x000000,
-  af: 0x8bd17c, afVerstoss: 0xd0021b, afPruefen: 0xf08c00,
+  af: 0x8bd17c, afVerstoss: 0xd0021b, afPruefen: 0xf08c00, afBestand: 0x8fb3d9,
   baugrenze: 0x1565c0, sperr: 0x444444, zeichnen: 0x1565c0, null: 0x2e7d32,
 }
 const H = () => props.scene.nullpunkt.H
@@ -251,7 +251,7 @@ function buildDynamic() {
     if (w.noetig <= 0) continue
     const b = props.bodies.find(x => x.id === w.body)
     const fb = b?.nullhoehe ?? H()
-    const color = w.status === 'verstoss' ? COL.afVerstoss : w.status === 'nicht_geprueft' ? COL.afPruefen : COL.af
+    const color = w.status === 'verstoss' ? COL.afVerstoss : w.status === 'nicht_geprueft' ? COL.afPruefen : w.bestand ? COL.afBestand : COL.af
     const [a, e] = [w.a, w.b], n = w.normal, d = w.noetig
     const nu = Math.min(40, Math.max(2, Math.ceil(w.laenge))), nv = Math.min(20, Math.max(2, Math.ceil(d)))
     const pos: number[] = [], idx: number[] = []
@@ -266,7 +266,7 @@ function buildDynamic() {
     const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setIndex(idx)
     g.af.add(new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color, transparent: true, opacity: w.status === 'ok' ? 0.45 : 0.55, side: THREE.DoubleSide, depthWrite: false })))
     const far: P[] = [[a[0] + n[0] * d, a[1] + n[1] * d], [e[0] + n[0] * d, e[1] + n[1] * d]]
-    g.af.add(drapedLine([a, e, far[1], far[0]], color === COL.af ? 0x4f9a42 : color, true))
+    g.af.add(drapedLine([a, e, far[1], far[0]], color === COL.af ? 0x4f9a42 : color === COL.afBestand ? 0x4a78a8 : color, true))
     const mx = (far[0][0] + far[1][0]) / 2, my = (far[0][1] + far[1][1]) / 2
     addLabel(`${de(d)} m`, T(mx, my, tz(mx, my, fb) + 0.3), w.status === 'verstoss' ? 'v' : w.status === 'nicht_geprueft' ? 'p' : '')
   }

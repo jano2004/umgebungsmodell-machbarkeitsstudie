@@ -8,7 +8,8 @@ Rechner, ohne Login, ohne Cloud, ohne kostenpflichtige API.
 
 | Version | Stand | Mac | Windows |
 |---|---|---|---|
-| **0.10.0** (aktuell) | 21.12.2026 | [Mac herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.10.0/umgebungsmodell-machbarkeitsstudie-mac.zip) | [Windows herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.10.0/umgebungsmodell-machbarkeitsstudie-windows.zip) |
+| **0.11.0** (aktuell) | 21.12.2026 | [Mac herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.11.0/umgebungsmodell-machbarkeitsstudie-mac.zip) | [Windows herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.11.0/umgebungsmodell-machbarkeitsstudie-windows.zip) |
+| 0.10.0 | 21.12.2026 | [Mac herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.10.0/umgebungsmodell-machbarkeitsstudie-mac.zip) | [Windows herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.10.0/umgebungsmodell-machbarkeitsstudie-windows.zip) |
 | 0.9.0 | 19.12.2026 | [Mac herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.9.0/umgebungsmodell-machbarkeitsstudie-mac.zip) | [Windows herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.9.0/umgebungsmodell-machbarkeitsstudie-windows.zip) |
 | 0.8.1 | 19.12.2026 | [Mac herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.8.1/umgebungsmodell-machbarkeitsstudie-mac.zip) | [Windows herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.8.1/umgebungsmodell-machbarkeitsstudie-windows.zip) |
 | 0.8.0 | 19.12.2026 | [Mac herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.8.0/umgebungsmodell-machbarkeitsstudie-mac.zip) | [Windows herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.8.0/umgebungsmodell-machbarkeitsstudie-windows.zip) |
@@ -17,6 +18,8 @@ Rechner, ohne Login, ohne Cloud, ohne kostenpflichtige API.
 | 0.6.2 | 19.12.2026 | [Mac herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.6.2/umgebungsmodell-machbarkeitsstudie-mac.zip) | [Windows herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.6.2/umgebungsmodell-machbarkeitsstudie-windows.zip) |
 | 0.6.1 | 18.12.2026 | [Mac herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.6.1/umgebungsmodell-machbarkeitsstudie-mac.zip) | [Windows herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.6.1/umgebungsmodell-machbarkeitsstudie-windows.zip) |
 | 0.6.0 | 18.12.2026 | [ZIP (beide)](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/archive/refs/tags/v0.6.0.zip) | [ZIP (beide)](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/archive/refs/tags/v0.6.0.zip) |
+
+**Neu in 0.11.0:** Abstandsflächen von Bestandsgebäuden. Gebäude aus dem amtlichen 3D-Modell, die auf dem Grundstück bleiben, bekommen eigene Abstandsflächen (blau, ab Traufe). Die App meldet, wenn sich Abstandsflächen von Entwurf und Bestand überdecken, wenn eine Abstandsfläche auf dem anderen Gebäude liegt oder der Entwurf auf dem Bestand steht. Reicht der Bestand selbst über die Grenze, erscheint ein Prüfhinweis (Bestandsschutz). Der Bestand zählt mit geschätzten Geschossen in GRZ und GFZ und steht getrennt in Panel, Auswertung, CSV und PDF. Abriss wie bisher: Gebäude im Umgebungsmodell ausblenden.
 
 **Neu in 0.10.0:** Dach- und Staffelgeschoss als Nicht-Vollgeschoss planen. Für Staffel- und Dachgeschoss zeigt die App, wie viel Fläche 2,30 m lichte Höhe hat, im Verhältnis zum Geschoss darunter, mit der Grenze 3/4 nach § 2 Abs. 6 BauO NRW. Wird es ein Vollgeschoss, schlägt sie beim Staffelgeschoss den nötigen Rücksprung vor (je Seite, mit einem Klick übernehmen) und nennt beim Dachgeschoss den größten Kniestock. Das Dachgeschoss hat jetzt einen Kniestock und eine Firsthöhe, die Neigung rechnet die App daraus. Traufe und First lassen sich aus der Nachbarbebauung im Umkreis vorschlagen (Median der Häuser mit geneigtem Dach) und danach frei verschieben.
 
@@ -59,7 +62,8 @@ Rechner, ohne Login, ohne Cloud, ohne kostenpflichtige API.
 - Auswertung: Varianten nebeneinander, Export als CSV (Excel, deutsches Zahlenformat) und PDF.
 - Gespeichert wird automatisch. „Neue Variante“ kopiert die aktuelle Variante.
 - Bestandsgebäude auf dem Grundstück im Umgebungsmodell per Klick ausblenden (Abriss), dann fehlen
-  sie auch in der Studie.
+  sie auch in der Studie. Nicht ausgeblendete Gebäude auf dem Grundstück gelten als Bestand: Abstandsflächen
+  in Blau, Abschnitt „Bestand auf dem Grundstück“ im Panel, GRZ und GFZ mit Bestand.
 - Prüfregeln: `frontend/src/rules/config/NW.json` und `RP.json`, Rechenkern `frontend/src/rules/engine.ts`,
   Tests: `cd frontend && npm test`.
 Plan: [docs/PLAN.md](docs/PLAN.md), Datenquellen: [docs/datenquellen.md](docs/datenquellen.md).

@@ -50,7 +50,7 @@ const rows = computed<Row[]>(() => {
 })
 
 function minAbstand(r: Result): number | null {
-  const v = r.walls.filter(w => !w.privilegiert && w.vorhanden !== null).map(w => w.vorhanden as number)
+  const v = r.walls.filter(w => !w.privilegiert && !w.bestand && w.vorhanden !== null).map(w => w.vorhanden as number)
   return v.length ? Math.min(...v) : null
 }
 function vgText(r: Result): string {
@@ -84,11 +84,13 @@ const KENNWERTE: [string, (r: Row) => string][] = [
   ['Grundfläche gesamt (m²)', r => num(r.res.mass.gf_haupt + r.res.mass.gf_neben, 1)],
   ['Grundfläche Hauptgebäude (m²)', r => num(r.res.mass.gf_haupt, 1)],
   ['Geschossfläche (m²)', r => num(r.res.mass.geschossflaeche, 1)],
+  ['Grundfläche Bestand, bleibt (m²)', r => num(r.res.mass.bestand_gf, 1)],
+  ['Geschossfläche Bestand, geschätzt (m²)', r => num(r.res.mass.bestand_gfl, 1)],
   ['Umbauter Raum (m³)', r => num(r.res.mass.bri, 0)],
-  ['GRZ', r => num(r.res.mass.grz)],
+  ['GRZ (mit Bestand)', r => num(r.res.mass.grz)],
   ['GRZ mit Nebenanlagen', r => num(r.res.mass.grz_neben)],
   ['davon Kellerunterbauung (m²)', r => num(r.res.mass.unterbauung, 1)],
-  ['GFZ', r => num(r.res.mass.gfz)],
+  ['GFZ (mit Bestand)', r => num(r.res.mass.gfz)],
   ['Vollgeschosse', r => vgText(r.res)],
   ['Geschosse Hauptgebäude', r => r.res.bodies.filter(b => b.geschosse.length).map(b => b.geschosse.map(g => g.name).join(', ')).join(' / ') || '–'],
   ['Wandhöhe max. (m)', r => num(Math.max(0, ...r.res.bodies.map(b => b.wandhoehe)))],

@@ -3,7 +3,7 @@
 // Höhen absolut in m ü. NHN. Ein Ergebnis ist nur dann „ok“, wenn es sicher
 // geprüft werden konnte; sonst „nicht_geprueft“.
 import {
-  add, convexIntersectionArea, cross, distToSeg, dot, inside, insideAny, len, mul, norm, open, type P,
+  add, area, convexIntersectionArea, cross, distToSeg, dot, inside, insideAny, len, mul, norm, open, type P,
   polygonInside, polygonsIntersect, rayHit, type Ring, sub,
 } from './geometry'
 import { baseFromStoreys, kellerRect, kniestockOf, largestKeller, rectCorners, setback, staffelOf, staffelRect, type Storey, type StoreyMetrics, storeyMetrics, storeysOf } from './storeys'
@@ -93,7 +93,11 @@ export interface Site {
   neighbours: { id: string; nummer: string; ring: Ring[] }[]
   publicAreas: Ring[] | null                          // null = Nutzung unbekannt
   umgebung?: Umgebungshaus[]                          // Nachbarhäuser mit Höhen (LoD2), ohne ausgeblendete
+  bestand?: Bestandshaus[]                            // Gebäude auf dem eigenen Grundstück, die bleiben (nicht ausgeblendet)
 }
+/** Bestandsgebäude aus LoD2: Umring gegen den Uhrzeigersinn, Höhen in m ü. NHN */
+export interface Bestandshaus { id: string; ring: P[]; first: number; traufe: number; adresse?: string }
+export const BESTAND_GESCHOSSHOEHE = 2.8
 export interface Umgebungshaus { id: string; first: number; traufe: number; abstand: number; adresse?: string }
 
 /** Höchstes Haus im Umkreis um das Grundstück, null = keine Daten */
@@ -115,6 +119,7 @@ export interface WallResult {
   noetig: number           // erforderliche Tiefe
   vorhanden: number | null // verfügbare Tiefe (bis Grenze bzw. Mitte öffentl. Fläche)
   privilegiert: boolean    // Grenzbebauung ohne eigene Abstandsfläche
+  bestand?: boolean        // Wand eines Bestandsgebäudes
   staffel: boolean         // zurückgesetzte Wand des Staffelgeschosses
   oberkante: number        // Oberkante dieser Wand in m ü. NHN
   status: Status
@@ -143,12 +148,20 @@ export interface Result {
   bodies: BodyMetrics[]
   findings: Finding[]
   umgebung: { first: number; traufe: number; id: string; adresse?: string; radius: number; verstoss: boolean } | null   // Orientierung ohne B-Plan-Wert
+  bestand: BestandMetrics[]
   mass: {
     grundstueck: number | null; gf_haupt: number; gf_neben: number; geschossflaeche: number; bri: number; unterbauung: number
+    bestand_gf: number; bestand_gfl: number   // erhaltener Bestand, in GRZ und GFZ enthalten
     grz: number | null; grz_neben: number | null; gfz: number | null
   }
   verstoesse: number
   ungeprueft: number
+}
+
+export interface BestandMetrics {
+  id: string; name: string; adresse?: string; grundflaeche: number; geschosse: number; geschossflaeche: number
+  oberkante: number; hw: number | null    // Oberkante Wand (Traufe bzw. Flachdach) m ü. NHN, Höhe über Gelände
+  waende: number; zu_knapp: number; ueberdeckt: number
 }
 
 // ------------------------------------------------------------------ Hilfen
@@ -363,32 +376,10 @@ export function evaluate(bodies: Body[], site: Site, br: Baurecht, cfg: RuleConf
       if (!site.parcel) {
         status = 'nicht_geprueft'; rech.push('Grundstück unbekannt.')
       } else {
-        const near = nearRings(a, e, n, site)
-        const probe = wallProbes(a, dir, n, L, near)
-        let publicUnknown = false
-        avail = Infinity
-        for (const s of probe) {
-          const onEdge = site.parcel.some(r => distToRingFn(s, r) < 0.05)
-          if (!insideAny(s, site.parcel) && !onEdge) { avail = 0; break }
-          // Punkt auf der Grenze: Strahl knapp innerhalb starten, sonst trifft er die eigene Kante nicht
-          const d1 = onEdge ? Math.max(0, rayHit(sub(s, mul(n, 0.06)), n, near.parcel) - 0.06) : rayHit(s, n, near.parcel)
-          let d = d1
-          if (cfg.oeffentliche_flaechen_bis_mitte && Number.isFinite(d1)) {
-            const beyond = add(s, mul(n, d1 + 0.1))
-            if (site.publicAreas === null) publicUnknown = true
-            else {
-              const pub = near.pub.filter(r => inside(beyond, r))
-              if (pub.length) {
-                const d2 = rayHit(beyond, n, pub)
-                if (Number.isFinite(d2)) d = d1 + (d2 + 0.1) / 2
-              }
-            }
-          }
-          avail = Math.min(avail, d)
-        }
-        if (!Number.isFinite(avail)) avail = null
+        const av = availableDepth(a, e, n, dir, L, site, cfg)
+        avail = av.avail
         if (avail !== null) rech.push(`Verfügbar bis Grenze${cfg.oeffentliche_flaechen_bis_mitte ? ' bzw. Mitte öffentlicher Fläche' : ''}: ${fmt(avail)} m`)
-        if (publicUnknown && avail !== null && avail < need) {
+        if (av.publicUnknown && avail !== null && avail < need) {
           status = 'nicht_geprueft'; rech.push('Nutzung der Nachbarfläche unbekannt (öffentliche Fläche?): nicht geprüft')
         }
       }
@@ -427,6 +418,44 @@ export function evaluate(bodies: Body[], site: Site, br: Baurecht, cfg: RuleConf
     }
   }
 
+  // ---- Bestandsgebäude, die bleiben: Abstandsflächen aus LoD2 (Wand bis Traufe, Dach nicht angerechnet)
+  const bestand: BestandMetrics[] = []
+  for (const [k, h] of (site.bestand ?? []).entries()) {
+    const ring = area(h.ring) < 0 ? [...h.ring].reverse() : h.ring
+    const bid = `bestand:${h.id}`, bname = `Bestand ${k + 1}${h.adresse ? ` (${h.adresse})` : ''}`
+    const flach = h.first <= h.traufe + 0.5
+    const top = flach ? h.first : h.traufe
+    const tz = ring.map(p => site.terrain(p[0], p[1])).filter((z): z is number => z !== null)
+    const gm = tz.length ? tz.reduce((s, z) => s + z, 0) / tz.length : null
+    const geschosse = gm === null ? 1 : Math.max(1, Math.round((top - gm) / BESTAND_GESCHOSSHOEHE))
+    const gf = Math.abs(area(ring))
+    const bm: BestandMetrics = { id: bid, name: bname, adresse: h.adresse, grundflaeche: gf, geschosse, geschossflaeche: gf * geschosse,
+      oberkante: top, hw: gm === null ? null : top - gm, waende: 0, zu_knapp: 0, ueberdeckt: 0 }
+    bestand.push(bm)
+    for (let i = 0; i < ring.length; i++) {
+      const a = ring[i], e = ring[(i + 1) % ring.length]
+      const L = len(sub(e, a))
+      if (L < 0.5) continue
+      const dir = norm(sub(e, a)), n: P = [dir[1], -dir[0]]
+      const zs = sampleWall(a, e, 7).map(p => site.terrain(p[0], p[1]))
+      const rech: string[] = [`Bestandsgebäude aus LoD2, ${flach ? 'Flachdach: Wand bis Oberkante' : 'Wand bis Traufe'} ${fmt(top)} m ü. NHN. Dachneigung je Wand unbekannt, Dach nicht angerechnet.`]
+      let status: Status = 'ok', hw = NaN
+      if (zs.some(z => z === null)) { status = 'nicht_geprueft'; rech.push('Gelände unter der Wand nicht vollständig bekannt.') }
+      else { const mean = (zs as number[]).reduce((s, z) => s + z, 0) / zs.length; hw = top - mean; rech.push(`H = ${fmt(top)} − Gelände ${fmt(mean)} = ${fmt(hw)} m`) }
+      let need = cfg.mindesttiefe
+      if (factor === null) { status = 'nicht_geprueft'; rech.push(`${cfg.faktor[br.gebietstyp]?.text ?? 'Kein Faktor hinterlegt'}: nicht geprüft`) }
+      else if (!Number.isNaN(hw)) { need = requiredDepth(hw, factor, cfg.mindesttiefe); rech.push(`T = max(${fmt(cfg.mindesttiefe)}; ${fmt(factor, 2)} × ${fmt(hw)}) = ${fmt(need)} m (${fQuelle})`) }
+      const av = availableDepth(a, e, n, dir, L, site, cfg)
+      if (av.avail !== null) rech.push(`Verfügbar bis Grenze: ${fmt(av.avail)} m`)
+      // Bestand genießt Bestandsschutz: zu wenig Abstand zur Grenze ist ein Prüfpunkt, kein Verstoß des Entwurfs
+      if (status === 'ok' && av.avail !== null && av.avail + 0.005 < need) { status = 'nicht_geprueft'; bm.zu_knapp++; rech.push('Reicht über die Grenze: Bestandsschutz bzw. Baulast prüfen.') }
+      bm.waende++
+      walls.push({ body: bid, wall: i, richtung: direction(n), laenge: L, a, b: e, normal: n, hw, dachanteil: 0, h: hw, noetig: need,
+        vorhanden: av.avail, privilegiert: false, bestand: true, staffel: false, oberkante: top, status, rechenweg: rech,
+        flaeche: [a, e, add(e, mul(n, need)), add(a, mul(n, need))] })
+    }
+  }
+
   // ---- Kellerwände über Gelände (Außenwände des Hauses, Deckenoberkante Keller = ±0,00)
   for (const m of metrics) {
     const b = bodies.find(x => x.id === m.id)!
@@ -436,21 +465,36 @@ export function evaluate(bodies: Body[], site: Site, br: Baurecht, cfg: RuleConf
   }
 
   // ---- Verstöße je Wand als Klartext
-  const name = (id: string) => bodies.find(b => b.id === id)?.name ?? id
+  const name = (id: string) => bodies.find(b => b.id === id)?.name ?? bestand.find(b => b.id === id)?.name ?? id
   for (const w of walls) {
     if (w.status === 'verstoss')
       findings.push({ status: 'verstoss', bodies: [w.body], walls: [[w.body, w.wall]],
         text: `${name(w.body)}, Wand ${w.richtung}: Abstandsfläche ${fmt(w.noetig)} m nötig, nur ${fmt(w.vorhanden ?? 0)} m bis zur Grenze.` })
   }
-  const ung = walls.filter(w => w.status === 'nicht_geprueft')
+  const ung = walls.filter(w => w.status === 'nicht_geprueft' && !w.bestand)
+  for (const bm of bestand) if (bm.zu_knapp) findings.push({ status: 'nicht_geprueft', bodies: [bm.id],
+    text: `${bm.name}: ${bm.zu_knapp} Abstandsfläche(n) reichen über die Grenze. Für den Bestand gilt in der Regel Bestandsschutz, bei Umbau prüfen.` })
   if (ung.length) findings.push({ status: 'nicht_geprueft', walls: ung.map(w => [w.body, w.wall]),
     text: `${ung.length} Wand/Wände nicht geprüft (Details im Tooltip der Tabelle).` })
+
+  // Meldungen mit Bestand nur einmal je Paar; steht der Entwurf auf dem Bestand, genügt die Meldung dazu
+  const stehtAuf = new Set<string>()
+  for (const b of bodies) for (const h of site.bestand ?? []) if (convexIntersectionArea(h.ring, corners(b)) > 0.5) stehtAuf.add(`${b.id}|bestand:${h.id}`)
+  const gemeldet = new Set<string>()
+  const einmal = (x: string, y: string, art: string) => {
+    if (!x.startsWith('bestand:') && !y.startsWith('bestand:')) return true
+    const [k, best] = x.startsWith('bestand:') ? [y, x] : [x, y]
+    if (stehtAuf.has(`${k}|${best}`)) return false
+    const key = `${art}|${[x, y].sort().join('|')}`
+    if (gemeldet.has(key)) return false
+    gemeldet.add(key); return true
+  }
 
   // ---- Überdeckung von Abstandsflächen verschiedener Baukörper
   const lim = Math.cos((cfg.ueberdeckung_winkel_grad * Math.PI) / 180)
   for (let i = 0; i < walls.length; i++) for (let j = i + 1; j < walls.length; j++) {
     const A = walls[i], B = walls[j]
-    if (A.body === B.body || A.noetig <= 0 || B.noetig <= 0) continue
+    if (A.body === B.body || A.noetig <= 0 || B.noetig <= 0 || (A.bestand && B.bestand)) continue
     // Winkel zwischen den Außenwänden: Wände, die mehr als 75° zueinander stehen, dürfen sich überdecken
     const dirA = norm(sub(A.b, A.a)), dirB = norm(sub(B.b, B.a))
     const parallelish = Math.abs(dot(dirA, dirB)) > lim  // Winkel < 75°
@@ -459,7 +503,8 @@ export function evaluate(bodies: Body[], site: Site, br: Baurecht, cfg: RuleConf
     const ov = convexIntersectionArea(A.flaeche, B.flaeche)
     if (ov > 0.01) {
       A.status = B.status = 'verstoss'
-      findings.push({ status: 'verstoss', bodies: [A.body, B.body], walls: [[A.body, A.wall], [B.body, B.wall]],
+      for (const W of [A, B]) if (W.bestand) { const bm = bestand.find(x => x.id === W.body); if (bm) bm.ueberdeckt++ }
+      if (einmal(A.body, B.body, 'ue')) findings.push({ status: 'verstoss', bodies: [A.body, B.body], walls: [[A.body, A.wall], [B.body, B.wall]],
         text: `Abstandsflächen von ${name(A.body)} (${A.richtung}) und ${name(B.body)} (${B.richtung}) überdecken sich (${fmt(ov, 1)} m²).` })
     }
   }
@@ -471,8 +516,17 @@ export function evaluate(bodies: Body[], site: Site, br: Baurecht, cfg: RuleConf
       const ov = convexIntersectionArea(w.flaeche, corners(b))
       if (ov > 0.01) {
         w.status = 'verstoss'
-        findings.push({ status: 'verstoss', bodies: [w.body, b.id], walls: [[w.body, w.wall]],
+        if (einmal(w.body, b.id, 'auf')) findings.push({ status: 'verstoss', bodies: [w.body, b.id], walls: [[w.body, w.wall]],
           text: `Abstandsfläche von ${name(w.body)} (${w.richtung}) liegt auf ${name(b.id)}.` })
+      }
+    }
+    // Abstandsfläche des Entwurfs auf einem Bestandsgebäude
+    if (!w.bestand) for (const h of site.bestand ?? []) {
+      const ov = convexIntersectionArea(h.ring, w.flaeche)
+      if (ov > 0.01) {
+        w.status = 'verstoss'
+        if (einmal(w.body, `bestand:${h.id}`, 'auf')) findings.push({ status: 'verstoss', bodies: [w.body], walls: [[w.body, w.wall]],
+          text: `Abstandsfläche von ${name(w.body)} (${w.richtung}) liegt auf ${name(`bestand:${h.id}`)}.` })
       }
     }
   }
@@ -509,6 +563,8 @@ export function evaluate(bodies: Body[], site: Site, br: Baurecht, cfg: RuleConf
       findings.push({ status: 'verstoss', bodies: [b.id], text: `Keller von ${b.name} liegt nicht vollständig auf dem Grundstück.` })
     if (br.baugrenzen.length && b.typ === 'haupt' && !br.baugrenzen.some(r => polygonInside(c, r)))
       findings.push({ status: 'verstoss', bodies: [b.id], text: `${b.name} überschreitet die Baugrenze.` })
+    for (const [k, h] of (site.bestand ?? []).entries()) if (convexIntersectionArea(h.ring, c) > 0.5)
+      findings.push({ status: 'verstoss', bodies: [b.id], text: `${b.name} steht auf Bestand ${k + 1}. Abriss: Gebäude im Umgebungsmodell ausblenden.` })
     for (const s of br.sperrflaechen) if (polygonsIntersect(c, s))
       findings.push({ status: 'verstoss', bodies: [b.id], text: `${b.name} liegt auf einer Sperrfläche.` })
   }
@@ -531,7 +587,9 @@ export function evaluate(bodies: Body[], site: Site, br: Baurecht, cfg: RuleConf
   const gfN = neben.reduce((s, m) => s + m.grundflaeche, 0) + unterb
   const gfl = metrics.reduce((s, m) => s + m.geschossflaeche, 0)
   const A = site.parcelArea
-  const mass = { ...massDerNutzung(A, gfH, gfN, gfl), bri: metrics.reduce((s, m) => s + m.bri, 0), unterbauung: unterb }
+  const bGf = bestand.reduce((s, x) => s + x.grundflaeche, 0), bGfl = bestand.reduce((s, x) => s + x.geschossflaeche, 0)
+  const mass = { ...massDerNutzung(A, gfH + bGf, gfN, gfl + bGfl), gf_haupt: gfH, geschossflaeche: gfl,
+    bestand_gf: bGf, bestand_gfl: bGfl, bri: metrics.reduce((s, m) => s + m.bri, 0), unterbauung: unterb }
   const check = (label: string, v: number | null, max: number | null, d = 2) => {
     if (max === null) findings.push({ status: 'nicht_geprueft', text: `${label}: zulässiger Wert nicht eingetragen, nicht geprüft.` })
     else if (v === null) findings.push({ status: 'nicht_geprueft', text: `${label}: Grundstücksfläche unbekannt, nicht geprüft.` })
@@ -579,7 +637,7 @@ export function evaluate(bodies: Body[], site: Site, br: Baurecht, cfg: RuleConf
   if (!cfg.abgeglichen) findings.unshift({ status: 'nicht_geprueft', text: `Regeln ${cfg.name} (${cfg.paragraf}) sind nicht mit dem aktuellen Gesetzestext abgeglichen.` })
 
   return {
-    walls, bodies: metrics, findings, umgebung, mass,
+    walls, bodies: metrics, findings, umgebung, mass, bestand,
     verstoesse: findings.filter(f => f.status === 'verstoss').length,
     ungeprueft: findings.filter(f => f.status === 'nicht_geprueft').length,
   }
@@ -616,6 +674,35 @@ export function massDerNutzung(A: number | null, gfHaupt: number, gfNeben: numbe
  * und zur Sicherheit ein Raster von 0,50 m. So wird jedes Stück Abstandsfläche erfasst,
  * das über die Grenze reicht, auch an den Ecken.
  */
+/** Verfügbare Tiefe vor einer Wand bis zur Grenze (bei öffentlichen Flächen bis zu deren Mitte); 0 = Wand liegt außerhalb */
+function availableDepth(a: P, e: P, n: P, dir: P, L: number, site: Site, cfg: RuleConfig): { avail: number | null; publicUnknown: boolean } {
+  if (!site.parcel) return { avail: null, publicUnknown: false }
+  const near = nearRings(a, e, n, site)
+  const probe = wallProbes(a, dir, n, L, near)
+  let publicUnknown = false
+  let avail = Infinity
+  for (const s of probe) {
+    const onEdge = site.parcel!.some(r => distToRingFn(s, r) < 0.05)
+    if (!insideAny(s, site.parcel!) && !onEdge) { avail = 0; break }
+    // Punkt auf der Grenze: Strahl knapp innerhalb starten, sonst trifft er die eigene Kante nicht
+    const d1 = onEdge ? Math.max(0, rayHit(sub(s, mul(n, 0.06)), n, near.parcel) - 0.06) : rayHit(s, n, near.parcel)
+    let d = d1
+    if (cfg.oeffentliche_flaechen_bis_mitte && Number.isFinite(d1)) {
+      const beyond = add(s, mul(n, d1 + 0.1))
+      if (site.publicAreas === null) publicUnknown = true
+      else {
+        const pub = near.pub.filter(r => inside(beyond, r))
+        if (pub.length) {
+          const d2 = rayHit(beyond, n, pub)
+          if (Number.isFinite(d2)) d = d1 + (d2 + 0.1) / 2
+        }
+      }
+    }
+    avail = Math.min(avail, d)
+  }
+  return { avail: Number.isFinite(avail) ? avail : null, publicUnknown }
+}
+
 function wallProbes(a: P, dir: P, n: P, L: number, near: { parcel: Ring[]; pub: Ring[] }): P[] {
   const inset = Math.min(0.02, L / 4)
   const us = new Set<number>([inset, L - inset])
