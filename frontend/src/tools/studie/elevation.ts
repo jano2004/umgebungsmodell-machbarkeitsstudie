@@ -208,7 +208,7 @@ const STROKE = (t: number) => { const g = Math.round(80 + 140 * Math.min(1, Math
 const FILL: Record<Kind, string> = { 0: '#ffffff', 1: '#efefef', 2: '#ffffff', 3: '#e6e6e6', 4: '#f4f4ef' }
 
 /** SVG-Text der Ansicht: von hinten nach vorn, je Dreieck Fläche und Körperkanten */
-export function viewSvg(tris: VTri[], X: (s: number) => number, Y: (z: number) => number, tiefe: number): string {
+export function viewSvg(tris: VTri[], X: (s: number) => number, Y: (z: number) => number, tiefe: number, verdeckt = false): string {
   const sorted = [...tris].sort((a, b) => b.depth - a.depth)
   const out: string[] = []
   for (const t of sorted) {
@@ -216,14 +216,71 @@ export function viewSvg(tris: VTri[], X: (s: number) => number, Y: (z: number) =
     const stroke = own ? '#000' : STROKE(t.depth / Math.max(1, tiefe))
     const pts = t.s.map((s, i) => `${X(s).toFixed(1)},${Y(t.z[i]).toFixed(1)}`)
     if (t.kind === 4) {
-      out.push(`<polygon points="${pts.join(' ')}" fill="${FILL[4]}" stroke="${stroke}" stroke-width="0.5"/>`)
+      out.push(`<polygon points="${pts.join(' ')}" fill="${verdeckt ? 'none' : FILL[4]}" stroke="${stroke}" stroke-width="0.5"/>`)
       continue
     }
-    // Fläche ohne Rand, mit hauchdünnem Rand in Flächenfarbe gegen Haarrisse
-    out.push(`<polygon points="${pts.join(' ')}" fill="${FILL[t.kind]}" stroke="${FILL[t.kind]}" stroke-width="0.4"/>`)
+    // Fläche ohne Rand, mit hauchdünnem Rand in Flächenfarbe gegen Haarrisse; verdeckt = nur Kanten
+    if (!verdeckt) out.push(`<polygon points="${pts.join(' ')}" fill="${FILL[t.kind]}" stroke="${FILL[t.kind]}" stroke-width="0.4"/>`)
     let d = ''
     for (let e = 0; e < 3; e++) if (t.fe & (1 << e)) d += `M${pts[e]}L${pts[(e + 1) % 3]}`
     if (d) out.push(`<path d="${d}" fill="none" stroke="${stroke}" stroke-width="${own ? 1.1 : 0.7}" stroke-linecap="round"/>`)
   }
   return out.join('')
+}
+
+/** Sichtbare Körperkanten der Ansicht als Strecken [s0, z0, s1, z1] (für DXF).
+ *  Ein Punkt gilt als verdeckt, wenn er in einer Fläche liegt, die näher liegt (wie der Maleralgorithmus).
+ *  vorn: Flächen in der Ebene selbst (Schnittflächen, Gelände vor der Ansicht), verdecken alles dahinter. */
+export function visibleEdges(tris: VTri[], vorn: [number, number][][] = [], step = 0.25): number[][] {
+  const occ = [...tris.map(t => ({ s: t.s, z: t.z, depth: t.depth })), ...vorn.map(p => ({ s: p.map(q => q[0]), z: p.map(q => q[1]), depth: -1e9 }))]
+  const G = 2, grid = new Map<string, number[]>()
+  const bbs = occ.map((o, i) => {
+    const b = [Math.min(...o.s), Math.min(...o.z), Math.max(...o.s), Math.max(...o.z)]
+    for (let a = Math.floor(b[0] / G); a <= Math.floor(b[2] / G); a++) for (let c = Math.floor(b[1] / G); c <= Math.floor(b[3] / G); c++) {
+      const k = a + ',' + c, l = grid.get(k); if (l) l.push(i); else grid.set(k, [i])
+    }
+    return b
+  })
+  const inside = (o: { s: number[]; z: number[] }, x: number, y: number) => {
+    let c = false
+    for (let i = 0, j = o.s.length - 1; i < o.s.length; j = i++) {
+      if ((o.z[i] > y) !== (o.z[j] > y) && x < ((o.s[j] - o.s[i]) * (y - o.z[i])) / (o.z[j] - o.z[i]) + o.s[i]) c = !c
+    }
+    return c
+  }
+  const hidden = (x: number, y: number, depth: number) => {
+    for (const i of grid.get(Math.floor(x / G) + ',' + Math.floor(y / G)) ?? []) {
+      const o = occ[i], b = bbs[i]
+      if (o.depth >= depth - 0.05 || x < b[0] || x > b[2] || y < b[1] || y > b[3]) continue
+      if (inside(o, x, y)) return true
+    }
+    return false
+  }
+  // Kanten einmal (gerundet), mit der kleinsten Tiefe
+  const edges = new Map<string, { a: [number, number]; b: [number, number]; depth: number }>()
+  for (const t of tris) {
+    if (t.kind === 4) continue
+    for (let e = 0; e < 3; e++) {
+      if (!(t.fe & (1 << e))) continue
+      const a: [number, number] = [t.s[e], t.z[e]], b: [number, number] = [t.s[(e + 1) % 3], t.z[(e + 1) % 3]]
+      const ka = `${Math.round(a[0] * 50)},${Math.round(a[1] * 50)}`, kb = `${Math.round(b[0] * 50)},${Math.round(b[1] * 50)}`
+      const k = ka < kb ? ka + '|' + kb : kb + '|' + ka
+      const old = edges.get(k)
+      if (!old || old.depth > t.depth) edges.set(k, { a, b, depth: t.depth })
+    }
+  }
+  const out: number[][] = []
+  for (const { a, b, depth } of edges.values()) {
+    const n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / step))
+    let run: number | null = null
+    for (let i = 0; i <= n; i++) {
+      const vis = i < n && !hidden(a[0] + (b[0] - a[0]) * (i + 0.5) / n, a[1] + (b[1] - a[1]) * (i + 0.5) / n, depth)
+      if (vis && run === null) run = i
+      if (!vis && run !== null) {
+        out.push([a[0] + (b[0] - a[0]) * run / n, a[1] + (b[1] - a[1]) * run / n, a[0] + (b[0] - a[0]) * i / n, a[1] + (b[1] - a[1]) * i / n])
+        run = null
+      }
+    }
+  }
+  return out
 }

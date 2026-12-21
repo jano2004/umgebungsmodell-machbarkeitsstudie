@@ -248,6 +248,33 @@ def auswertung_pdf(pid: int, body: dict):
                     headers={"Content-Disposition": 'attachment; filename="auswertung.pdf"'})
 
 
+@app.get("/api/projects/{pid}/export/{fmt}")
+def export_modell(pid: int, fmt: str, nullpunkt: bool = True):
+    """Umgebungsmodell als Lageplan-DXF, 3D-DXF, IFC 4, IFC 2x3 oder OBJ (ZIP)"""
+    from urllib.parse import quote
+    from fastapi.responses import Response
+    from . import export
+    p = _404(db.get_project(pid))
+    if fmt not in export.FORMATE:
+        raise HTTPException(404, "Unbekanntes Exportformat.")
+    scene = geodata.load_scene(pid)
+    if not scene:
+        raise HTTPException(409, "Noch keine Geodaten. Erst „Geodaten abrufen“.")
+    name, media = export.FORMATE[fmt]
+    data = export.export(scene, p["data"].get("ausgeblendet", []), fmt, nullpunkt, p.get("bezeichnung") or f"Projekt {pid}")
+    fn = f"{p.get('bezeichnung') or 'Projekt'}_{name}".replace("/", "-")
+    return Response(data, media_type=media, headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(fn)}"})
+
+
+@app.post("/api/zeichnung.dxf")
+def zeichnung_dxf(body: dict):
+    """Schnitt oder Ansicht des Umgebungsmodells als DXF (Linien kommen aus der Oberfläche)"""
+    from fastapi.responses import Response
+    from . import export
+    return Response(export.zeichnung_dxf(body), media_type="application/dxf",
+                    headers={"Content-Disposition": 'attachment; filename="zeichnung.dxf"'})
+
+
 @app.get("/api/kartenvermerk/{land}")
 def kartenvermerk(land: str):
     from datetime import date

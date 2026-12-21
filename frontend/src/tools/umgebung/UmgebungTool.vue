@@ -2,6 +2,7 @@
 import { computed, onActivated, onMounted, ref, watch } from 'vue'
 import ProjectHeader from '../../components/ProjectHeader.vue'
 import MapView from './MapView.vue'
+import UmgebungSchnitt, { type Quelle } from './UmgebungSchnitt.vue'
 import SceneView from '../../three/SceneView.vue'
 import { useProjectStore } from '../../stores/project'
 import { QUELLEN, useUmgebungStore } from '../../stores/umgebung'
@@ -28,7 +29,51 @@ const size = computed(() => bbox.value ? [bbox.value[2] - bbox.value[0], bbox.va
 const stale = computed(() => us.scene && bbox.value && us.scene.bbox.some((v, i) => Math.abs(v - bbox.value![i]) > 0.5))
 const hiddenBuildings = computed(() => us.scene?.gebaeude.filter(b => us.hidden.includes(b.id)) ?? [])
 
+// ---- Export
+const nullpunkt = ref(localStorage.getItem('umg.export.nullpunkt') !== '0')
+const exportBusy = ref(''), exportErr = ref('')
+const FORMATE: [string, string][] = [['lageplan_dxf', 'Lageplan DXF (2D)'], ['modell_dxf', '3D-Modell DXF'], ['ifc4', 'IFC 4'], ['ifc2x3', 'IFC 2x3'], ['obj', 'OBJ']]
+async function exportiere(fmt: string) {
+  localStorage.setItem('umg.export.nullpunkt', nullpunkt.value ? '1' : '0')
+  exportBusy.value = fmt; exportErr.value = ''
+  try {
+    const r = await fetch(`/api/projects/${ps.activeId}/export/${fmt}?nullpunkt=${nullpunkt.value}`)
+    if (!r.ok) throw new Error(((await r.json().catch(() => ({}))) as { detail?: string }).detail ?? `Fehler ${r.status}`)
+    const cd = r.headers.get('Content-Disposition') ?? ''
+    const a = document.createElement('a')
+    a.href = URL.createObjectURL(await r.blob())
+    a.download = decodeURIComponent(cd.match(/filename\*=UTF-8''([^;]+)/)?.[1] ?? fmt)
+    a.click(); URL.revokeObjectURL(a.href)
+  } catch (e) { exportErr.value = e instanceof Error ? e.message : String(e) } finally { exportBusy.value = '' }
+}
+
+// ---- Ansicht, Schnitt
+type Linie = [[number, number], [number, number]]
+const lineDraw = ref(false)
+const linieUtm = ref<Linie | null>(null)
+const zeichnung = ref<null | 'linie' | 'N' | 'O' | 'S' | 'W'>(null)
+const gross = ref(false)
+const quelle = computed<Quelle | null>(() => {
+  const z = zeichnung.value, sc = us.scene
+  if (!z || !sc) return null
+  if (z !== 'linie') return { art: 'ansicht', richtung: z }
+  const l = linieUtm.value; if (!l) return null
+  const { E, N } = sc.nullpunkt
+  return { art: 'linie', a: [l[0][0] - E, l[0][1] - N], b: [l[1][0] - E, l[1][1] - N] }
+})
+function setLinie(l: Linie) {
+  linieUtm.value = l; zeichnung.value = 'linie'
+  localStorage.setItem(`umg.linie.${ps.activeId}`, JSON.stringify(l))
+}
+function zeigeSchnitt() {
+  if (linieUtm.value) zeichnung.value = 'linie'
+  else lineDraw.value = true
+}
+
 async function init() {
+  const l = localStorage.getItem(`umg.linie.${ps.activeId}`)
+  linieUtm.value = l ? JSON.parse(l) : null
+  zeichnung.value = null
   if (!ps.activeId) return
   center.value = data.value?.punkt ?? null
   await us.loadScene(ps.activeId)
@@ -139,9 +184,30 @@ function around() {
 
       <section>
         <h2><span class="nr">4</span>Export</h2>
-        <p class="muted small">DXF, IFC und OBJ folgen in Etappe 4.</p>
+        <label class="check" title="Sonst UTM-Koordinaten (EPSG:25832). Höhen bleiben in m ü. NHN.">
+          <input v-model="nullpunkt" type="checkbox" /> Auf Projektnullpunkt verschieben</label>
+        <div class="col">
+          <button v-for="[k, t] in FORMATE" :key="k" :disabled="!us.scene || !!exportBusy" @click="exportiere(k)">
+            {{ exportBusy === k ? 'Erzeuge …' : t }}</button>
+        </div>
+        <p class="muted small">{{ nullpunkt ? 'Lage relativ zum Projektnullpunkt' : 'Lage in UTM (EPSG:25832)' }}, Meter, Höhen m ü. NHN.
+          Ausgeblendete Gebäude fehlen im 3D, im Lageplan liegen sie gelb auf ABBRUCHGEBAEUDE.</p>
+        <p v-if="exportErr" class="error small">{{ exportErr }}</p>
+      </section>
+
+      <section>
         <h2><span class="nr">5</span>Ansicht, Schnitt</h2>
-        <p class="muted small">Folgt in Etappe 4.</p>
+        <div class="col">
+          <button :class="{ primary: lineDraw }" :disabled="!us.scene" @click="lineDraw = !lineDraw">
+            {{ lineDraw ? 'Linie auf der Karte ziehen …' : linieUtm ? 'Schnittlinie neu zeichnen' : 'Schnittlinie zeichnen' }}</button>
+          <button v-if="linieUtm" :class="{ primary: zeichnung === 'linie' }" :disabled="!us.scene" @click="zeigeSchnitt">Schnitt A–A′ zeigen</button>
+          <div class="row4">
+            <span class="small">Ansicht von</span>
+            <button v-for="r in (['N', 'O', 'S', 'W'] as const)" :key="r" :class="{ primary: zeichnung === r }" :disabled="!us.scene"
+                    @click="zeichnung = r">{{ r }}</button>
+          </div>
+        </div>
+        <p class="muted small">Der Blick geht nach links von A nach A′ (Pfeile auf der Karte).</p>
       </section>
 
       <section v-if="us.scene" class="sources">
@@ -152,10 +218,11 @@ function around() {
     <div class="mapcol">
       <MapView ref="map" :land="project.bundesland" :center="center" :bbox="bbox"
                :parcel="data?.grundstueck.geometrie ?? null" :luftbild="us.luftbild" :drawing="drawing"
-               :scene="us.scene" :hidden="us.hidden" @bbox="setBbox" @drawn="drawing = false" />
+               :scene="us.scene" :hidden="us.hidden" :line-draw="lineDraw" :line="linieUtm"
+               @bbox="setBbox" @drawn="drawing = false; lineDraw = false" @line="setLinie" />
     </div>
 
-    <div class="viewcol">
+    <div class="viewcol" :class="{ split: quelle, gross: quelle && gross }">
       <div class="viewbar">
         <label v-for="(v, k) in us.layers" :key="k" class="check">
           <input v-model="us.layers[k]" type="checkbox" />
@@ -174,6 +241,8 @@ function around() {
         <span class="sw red"></span>Dach <span class="sw orange"></span>Dachhöhe aus abweichender Quelle, vor Verwendung prüfen
         <span class="sw grey"></span>Wand <span class="sw line"></span>Flurstücksgrenze
       </div>
+      <UmgebungSchnitt v-if="quelle && us.scene" class="zeichnung" :scene="us.scene" :hidden="us.hidden" :quelle="quelle" :gross="gross"
+                       @close="zeichnung = null" @gross="gross = !gross" />
     </div>
   </div>
 </template>
@@ -204,6 +273,13 @@ function around() {
 .hidden-list li { display: flex; gap: 6px; padding: 3px 0; border-bottom: 1px solid var(--line); }
 .mapcol { border-right: 1px solid #000; min-height: 0; }
 .viewcol { display: grid; grid-template-rows: 32px 1fr auto; min-height: 0; }
+.viewcol.split { grid-template-rows: 32px 1fr auto 1fr; }
+.viewcol.split.gross { grid-template-rows: 32px 1fr auto 3fr; }
+.zeichnung { min-height: 0; grid-row: 4; }
+.viewarea { grid-row: 2; } .legend { grid-row: 3; }
+.row4 { display: flex; align-items: center; gap: 4px; }
+.row4 button { padding: 2px 8px; }
+.row4 .small { margin-right: 4px; }
 .viewbar { display: flex; align-items: center; gap: 12px; padding: 0 8px; border-bottom: 1px solid var(--line); }
 .viewbar button { padding: 2px 8px; }
 .viewarea { min-height: 0; position: relative; }

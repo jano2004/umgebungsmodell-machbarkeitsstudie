@@ -8,7 +8,8 @@ Rechner, ohne Login, ohne Cloud, ohne kostenpflichtige API.
 
 | Version | Stand | Mac | Windows |
 |---|---|---|---|
-| **0.12.0** (aktuell) | 21.12.2026 | [Mac herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.12.0/umgebungsmodell-machbarkeitsstudie-mac.zip) | [Windows herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.12.0/umgebungsmodell-machbarkeitsstudie-windows.zip) |
+| **0.13.0** (aktuell) | 21.12.2026 | [Mac herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.13.0/umgebungsmodell-machbarkeitsstudie-mac.zip) | [Windows herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.13.0/umgebungsmodell-machbarkeitsstudie-windows.zip) |
+| 0.12.0 | 21.12.2026 | [Mac herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.12.0/umgebungsmodell-machbarkeitsstudie-mac.zip) | [Windows herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.12.0/umgebungsmodell-machbarkeitsstudie-windows.zip) |
 | 0.11.0 | 21.12.2026 | [Mac herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.11.0/umgebungsmodell-machbarkeitsstudie-mac.zip) | [Windows herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.11.0/umgebungsmodell-machbarkeitsstudie-windows.zip) |
 | 0.10.0 | 21.12.2026 | [Mac herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.10.0/umgebungsmodell-machbarkeitsstudie-mac.zip) | [Windows herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.10.0/umgebungsmodell-machbarkeitsstudie-windows.zip) |
 | 0.9.0 | 20.12.2026 | [Mac herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.9.0/umgebungsmodell-machbarkeitsstudie-mac.zip) | [Windows herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.9.0/umgebungsmodell-machbarkeitsstudie-windows.zip) |
@@ -19,6 +20,8 @@ Rechner, ohne Login, ohne Cloud, ohne kostenpflichtige API.
 | 0.6.2 | 19.12.2026 | [Mac herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.6.2/umgebungsmodell-machbarkeitsstudie-mac.zip) | [Windows herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.6.2/umgebungsmodell-machbarkeitsstudie-windows.zip) |
 | 0.6.1 | 18.12.2026 | [Mac herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.6.1/umgebungsmodell-machbarkeitsstudie-mac.zip) | [Windows herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.6.1/umgebungsmodell-machbarkeitsstudie-windows.zip) |
 | 0.6.0 | 18.12.2026 | [ZIP (beide)](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/archive/refs/tags/v0.6.0.zip) | [ZIP (beide)](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/archive/refs/tags/v0.6.0.zip) |
+
+**Neu in 0.13.0:** Export und Zeichnungen im Umgebungsmodell. Lageplan als DXF (2D, Layer für Flurstücke, Nummern, Gebäude, Abbruchgebäude in Gelb, Höhenlinien und Höhentexte), 3D-Modell als DXF, IFC 4, IFC 2x3 und OBJ, wahlweise auf den Projektnullpunkt verschoben oder in UTM, Höhen immer m ü. NHN. IFC mit Gelände am Grundstück (IfcSite), jedem Gebäude als eigenem Objekt mit Adresse und Höhen, getrennten Farben für Dach und Wand und Georeferenzierung. Neu ist auch „Schnittlinie zeichnen“ auf der Karte oder eine Ansicht von N/O/S/W: Geschnittenes kräftig, Hintergrund blass, Bildtiefe, Blickrichtung umkehren, verdeckte Kanten ausblenden, Firsthöhe, Traufhöhe und Höhe über Gelände je Gebäude, Geländehöhen alle 10 m, Zoomen, Verschieben und Export als DXF. Im PDF der Auswertung lassen sich Kennwerte und Teile (3D-Bild, Schnitt, Straßenansicht, Geschosse, Prüfergebnis) per Checkbox abwählen, mit „Alle auswählen / Alle abwählen“. Für den Import in Archicad, Vectorworks und Allplan gibt es eine Checkliste: [docs/import-checkliste.md](docs/import-checkliste.md).
 
 **Neu in 0.12.0:** Baukörper parallel zu einer Grundstücksgrenze ausrichten. Die Grenzen sind im 3D nummeriert (G1, G2, …), im Panel steht neben der Drehung die Auswahl „Parallel zu Grenze“ mit Länge, Richtung und Kennzeichen „Straße“. „↻ 90°“ legt stattdessen die Breite parallel. Neue Baukörper stehen automatisch parallel zur Straße. Bögen an der Straße werden zu einer Kante zusammengefasst.
 
@@ -64,7 +67,13 @@ Rechner, ohne Login, ohne Cloud, ohne kostenpflichtige API.
   Luft bis zur Grenze bleibt. Ohne Eintrag gilt das höchste Nachbarhaus im Umkreis als Orientierung (Hinweis,
   Verstoß oder aus, Umkreis einstellbar).
 - Ebenen in 3D: Abstandsflächen, Nachbarn, Flurstücke, Höhenlinien, Luftbild, Schatten (schematische Sonne).
-- Auswertung: Varianten nebeneinander, Export als CSV (Excel, deutsches Zahlenformat) und PDF.
+- Auswertung: Varianten nebeneinander, Export als CSV (Excel, deutsches Zahlenformat) und PDF. Was ins PDF
+  kommt, steuern die Checkboxen vor jedem Kennwert und die Leiste „Im PDF“ (Alle auswählen / Alle abwählen).
+- Umgebungsmodell, Export: Lageplan DXF, 3D-Modell DXF, IFC 4, IFC 2x3, OBJ. „Auf Projektnullpunkt verschieben“
+  aus = UTM-Koordinaten (EPSG:25832). Import prüfen mit [docs/import-checkliste.md](docs/import-checkliste.md).
+- Umgebungsmodell, Ansicht/Schnitt: „Schnittlinie zeichnen“ und auf der Karte von A nach A′ ziehen (Blick nach
+  links, Pfeile auf der Karte) oder „Ansicht von N/O/S/W“. Die Zeichnung erscheint unter dem 3D-Modell;
+  Mausrad zoomt, Ziehen verschiebt, Doppelklick passt ein, „Export DXF“ speichert sie.
 - Gespeichert wird automatisch. „Neue Variante“ kopiert die aktuelle Variante.
 - Bestandsgebäude auf dem Grundstück im Umgebungsmodell per Klick ausblenden (Abriss), dann fehlen
   sie auch in der Studie. Nicht ausgeblendete Gebäude auf dem Grundstück gelten als Bestand: Abstandsflächen

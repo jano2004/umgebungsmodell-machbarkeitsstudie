@@ -15,8 +15,11 @@ const props = defineProps<{
   drawing: boolean
   scene: Scene | null
   hidden: string[]
+  lineDraw?: boolean                         // Schnittlinie zeichnen
+  line?: [[number, number], [number, number]] | null   // UTM, Blick nach links von A nach B
 }>()
-const emit = defineEmits<{ (e: 'bbox', b: [number, number, number, number]): void; (e: 'drawn'): void }>()
+const emit = defineEmits<{ (e: 'bbox', b: [number, number, number, number]): void; (e: 'drawn'): void
+  (e: 'line', l: [[number, number], [number, number]]): void }>()
 
 const el = ref<HTMLDivElement>()
 let map: L.Map
@@ -57,12 +60,36 @@ function drawHidden() {
   }
 }
 
-// ---- Rechteck aufziehen
+// ---- Schnittlinie
+const lineLayer = L.layerGroup()
+function drawLine() {
+  lineLayer.clearLayers()
+  const l = props.line
+  if (!l) return
+  const [a, b] = l, len = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1
+  const v = [-(b[1] - a[1]) / len, (b[0] - a[0]) / len], k = Math.min(8, len / 6)
+  const style = { color: '#000', weight: 2.5, dashArray: '14 4 3 4' }
+  L.polyline([utmToLatLng(...a), utmToLatLng(...b)], style).addTo(lineLayer)
+  // Blickrichtung an beiden Enden
+  for (const [p, t] of [[a, 'A'], [b, 'A′']] as const) {
+    L.polyline([utmToLatLng(...p), utmToLatLng(p[0] + v[0] * k, p[1] + v[1] * k)], { color: '#000', weight: 3 }).addTo(lineLayer)
+    L.marker(utmToLatLng(p[0] - v[0] * 3, p[1] - v[1] * 3), { icon: L.divIcon({ className: 'schnitt-label', html: t, iconSize: [24, 14] }) }).addTo(lineLayer)
+  }
+}
+
+// ---- Rechteck aufziehen, Linie zeichnen
 let start: L.LatLng | null = null
 const temp = L.rectangle([[0, 0], [0, 0]], { color: '#000', weight: 1, fillOpacity: 0.05 })
-function onDown(e: L.LeafletMouseEvent) { if (!props.drawing) return; start = e.latlng; map.dragging.disable() }
+const tempLine = L.polyline([], { color: '#000', weight: 2, dashArray: '6 4' })
+function onDown(e: L.LeafletMouseEvent) { if (!props.drawing && !props.lineDraw) return; start = e.latlng; map.dragging.disable() }
 function onMove(e: L.LeafletMouseEvent) {
   if (!start) return
+  if (props.lineDraw) {
+    const a = latLngToUtm(start.lat, start.lng), b = latLngToUtm(e.latlng.lat, e.latlng.lng)
+    tempLine.setLatLngs([start, e.latlng]).addTo(map)
+    tempLine.bindTooltip(`${Math.hypot(b[0] - a[0], b[1] - a[1]).toFixed(0)} m`, { permanent: true }).openTooltip(e.latlng)
+    return
+  }
   temp.setBounds(L.latLngBounds(start, e.latlng)).addTo(map)
   const a = latLngToUtm(start.lat, start.lng), b = latLngToUtm(e.latlng.lat, e.latlng.lng)
   temp.bindTooltip(`${Math.abs(b[0] - a[0]).toFixed(0)} × ${Math.abs(b[1] - a[1]).toFixed(0)} m`, { permanent: true }).openTooltip()
@@ -70,7 +97,12 @@ function onMove(e: L.LeafletMouseEvent) {
 function onUp(e: L.LeafletMouseEvent) {
   if (!start) return
   const a = latLngToUtm(start.lat, start.lng), b = latLngToUtm(e.latlng.lat, e.latlng.lng)
-  start = null; temp.remove(); map.dragging.enable()
+  start = null; temp.remove(); tempLine.remove(); map.dragging.enable()
+  if (props.lineDraw) {
+    if (Math.hypot(b[0] - a[0], b[1] - a[1]) >= 5) emit('line', [a, b])
+    emit('drawn')
+    return
+  }
   emit('bbox', [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])])
   emit('drawn')
 }
@@ -86,11 +118,11 @@ onMounted(async () => {
   map = L.map(el.value!, { zoomControl: true, maxZoom: 21, attributionControl: true })
   L.tileLayer('/api/tiles/basemap/grau/{z}/{x}/{y}.png', { maxNativeZoom: 19, maxZoom: 21 }).addTo(map)
   dop = L.tileLayer(`/api/tiles/dop/${props.land}/{z}/{x}/{y}.jpg`, { minZoom: 14, maxZoom: 21, maxNativeZoom: 20 })
-  parcelLayer.addTo(map); hiddenLayer.addTo(map)
+  parcelLayer.addTo(map); hiddenLayer.addTo(map); lineLayer.addTo(map)
   map.on('mousedown', onDown); map.on('mousemove', onMove); map.on('mouseup', onUp)
   if (props.center) flyTo(...props.center)
   else map.setView([51.0, 7.5], 8)
-  drawParcel(); drawBbox(); drawHidden()
+  drawParcel(); drawBbox(); drawHidden(); drawLine()
   try {
     attribution.value = await (await fetch(`/api/kartenvermerk/${props.land}`)).json()
     map.attributionControl.setPrefix(false).addAttribution(attribution.value.basemap)
@@ -108,11 +140,13 @@ watch(() => props.center, c => { if (c) flyTo(...c) })
 watch(() => props.parcel, drawParcel)
 watch(() => props.bbox, drawBbox)
 watch(() => [props.scene, props.hidden], drawHidden)
-watch(() => props.drawing, d => { el.value!.style.cursor = d ? 'crosshair' : '' })
+watch(() => [props.drawing, props.lineDraw], () => { el.value!.style.cursor = props.drawing || props.lineDraw ? 'crosshair' : '' })
+watch(() => props.line, drawLine)
 </script>
 
 <template><div ref="el" class="map"></div></template>
 
 <style scoped>
 .map { width: 100%; height: 100%; background: #eee; }
+:deep(.schnitt-label) { font: 700 12px Helvetica, Arial, sans-serif; color: #000; text-align: center; text-shadow: 0 0 3px #fff, 0 0 3px #fff; }
 </style>

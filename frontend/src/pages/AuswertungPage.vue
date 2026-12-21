@@ -101,6 +101,16 @@ const KENNWERTE: [string, (r: Row) => string][] = [
   ['Nicht geprüft', r => String(r.res.ungeprueft)],
 ]
 
+// Auswahl für das PDF: gespeichert werden die abgewählten Felder, neue Felder sind damit automatisch an
+const TEILE: [string, string][] = [['bild', '3D-Bild'], ['schnitt', 'Querschnitt'], ['ansicht', 'Straßenansicht'], ['geschosse', 'Geschosstabelle'], ['pruefung', 'Prüfergebnis (Verstöße)']]
+const ALLE = [...KENNWERTE.map(([l]) => l), ...TEILE.map(([k]) => 'teil:' + k)]
+const aus = ref<string[]>(JSON.parse(localStorage.getItem('umg.pdf.abgewaehlt') ?? '[]'))
+watch(aus, a => localStorage.setItem('umg.pdf.abgewaehlt', JSON.stringify(a)), { deep: true })
+const an = (k: string) => !aus.value.includes(k)
+function umschalten(k: string) { aus.value = an(k) ? [...aus.value, k] : aus.value.filter(x => x !== k) }
+const alleAn = computed(() => ALLE.every(an))
+function alle(v: boolean) { aus.value = v ? [] : [...ALLE] }
+
 async function load() {
   if (!ps.activeId) return
   err.value = ''
@@ -139,22 +149,23 @@ async function pdf() {
   try {
     const varianten = []
     for (const r of rows.value) {
-      const bild = views.get(r.v.id)?.snapshot() ?? null
+      // nur ausgewählte Teile mitschicken, das PDF lässt fehlende weg
+      const v: Record<string, unknown> = { name: r.v.name }
+      if (an('teil:bild')) v.bild = views.get(r.v.id)?.snapshot() ?? null
       const sec = sections.get(r.v.id)
-      const schnitt = sec ? await sec.toPng(2) : null
+      if (an('teil:schnitt')) Object.assign(v, { schnitt: sec ? await sec.toPng(2) : null, schnitt_titel: 'Querschnitt durch das Hauptgebäude, mit Bebauung dahinter' })
       const ele = elevations.get(r.v.id)
-      const ansicht = ele ? await ele.toPng(2) : null
-      varianten.push({ name: r.v.name, bild, schnitt, schnitt_titel: 'Querschnitt durch das Hauptgebäude, mit Bebauung dahinter',
-        ansicht, ansicht_titel: `Straßenansicht ${RICHTUNG[ansichtMode(r)]} mit Nachbarbebauung (Tiefe 30 m)`,
-        geschosse: geschossRows(r).map(g => `${g.body}, ${g.name} (${g.art}): OK FFB ${g.ffb} · Höhe ${g.hoehe} m · ${g.flaeche} m² · Vollgeschoss ${g.vg}`),
-        verstoesse: r.res.findings.filter(f => f.status === 'verstoss').map(f => f.text), nicht_geprueft: r.res.ungeprueft })
+      if (an('teil:ansicht') && ele) Object.assign(v, { ansicht: await ele.toPng(2), ansicht_titel: `Straßenansicht ${RICHTUNG[ansichtMode(r)]} mit Nachbarbebauung (Tiefe 30 m)` })
+      if (an('teil:geschosse')) v.geschosse = geschossRows(r).map(g => `${g.body}, ${g.name} (${g.art}): OK FFB ${g.ffb} · Höhe ${g.hoehe} m · ${g.flaeche} m² · Vollgeschoss ${g.vg}`)
+      if (an('teil:pruefung')) Object.assign(v, { verstoesse: r.res.findings.filter(f => f.status === 'verstoss').map(f => f.text), nicht_geprueft: r.res.ungeprueft })
+      varianten.push(v)
     }
     const p = project.value
     const body = {
       titel: `Auswertung ${p.bezeichnung}`,
       untertitel: `Gemarkung ${p.gemarkung}, Flur ${p.flur}, Flurstück ${p.flurstueck} · ${cfg.value?.paragraf ?? ''} · Stand ${new Date().toLocaleDateString('de-DE')}`,
       spalten: ['Kennwert', ...rows.value.map(r => `Variante ${r.v.name}`)],
-      zeilen: KENNWERTE.map(([l, f]) => [l, ...rows.value.map(f)]),
+      zeilen: KENNWERTE.filter(([l]) => an(l)).map(([l, f]) => [l, ...rows.value.map(f)]),
       varianten,
       vermerke: (scene.value?.quellen ?? []).map(q => `${q.titel}: ${q.vermerk} (${q.lizenz})`),
       hinweis: 'Vorprüfung, ersetzt keinen bauordnungsrechtlichen Nachweis.',
@@ -180,6 +191,12 @@ const setSec = (id: number) => (el: unknown) => { if (el) sections.set(id, el as
         <button :disabled="!rows.length" @click="csv">CSV exportieren</button>
         <button class="primary" :disabled="!rows.length || !!busy" @click="pdf">PDF exportieren</button>
       </div>
+      <div v-if="rows.length" class="auswahl">
+        <strong>Im PDF:</strong>
+        <button @click="alle(!alleAn)">{{ alleAn ? 'Alle abwählen' : 'Alle auswählen' }}</button>
+        <label v-for="[k, t] in TEILE" :key="k" class="check"><input type="checkbox" :checked="an('teil:' + k)" @change="umschalten('teil:' + k)" /> {{ t }}</label>
+        <span class="muted">Kennwerte einzeln in der Tabelle an- oder abwählen. Die Auswahl bleibt gespeichert.</span>
+      </div>
       <p v-if="err" class="error pad">{{ err }}</p>
       <p v-if="!scene" class="notice pad">Noch keine Geodaten. Erst im Umgebungsmodell abrufen.</p>
       <p v-else-if="!site" class="notice pad">Das Grundstück liegt nicht im abgerufenen Bereich des Umgebungsmodells.</p>
@@ -187,9 +204,11 @@ const setSec = (id: number) => (el: unknown) => { if (el) sections.set(id, el as
 
       <template v-if="rows.length">
         <table class="grid cmp">
-          <thead><tr><th>Kennwert</th><th v-for="r in rows" :key="r.v.id" class="num">Variante {{ r.v.name }}</th></tr></thead>
+          <thead><tr><th class="cb"><input type="checkbox" title="Alle Kennwerte an- oder abwählen" :checked="KENNWERTE.every(([l]) => an(l))"
+            @change="aus = KENNWERTE.every(([l]) => an(l)) ? [...new Set([...aus, ...KENNWERTE.map(([l]) => l)])] : aus.filter(x => !KENNWERTE.some(([l]) => l === x))" /></th><th>Kennwert</th><th v-for="r in rows" :key="r.v.id" class="num">Variante {{ r.v.name }}</th></tr></thead>
           <tbody>
-            <tr v-for="[label, f] in KENNWERTE" :key="label">
+            <tr v-for="[label, f] in KENNWERTE" :key="label" :class="{ aus: !an(label) }">
+              <td class="cb"><input type="checkbox" :checked="an(label)" :title="an(label) ? 'Im PDF' : 'Nicht im PDF'" @change="umschalten(label)" /></td>
               <td>{{ label }}</td>
               <td v-for="r in rows" :key="r.v.id" class="num" :class="{ v: label === 'Verstöße' && r.res.verstoesse > 0 }">{{ f(r) }}</td>
             </tr>
@@ -242,6 +261,11 @@ const setSec = (id: number) => (el: unknown) => { if (el) sections.set(id, el as
 .pad { margin: 10px; }
 .cmp { width: auto; min-width: 520px; margin: 12px; }
 .cmp tbody tr { cursor: default; }
+.cmp .cb { width: 22px; text-align: center; padding: 0 4px; }
+.cmp tr.aus td:not(.cb) { color: #aaa; text-decoration: line-through; }
+.auswahl { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 6px 12px; border-bottom: 1px solid var(--line); font-size: 12px; }
+.auswahl button { padding: 2px 8px; }
+.check { display: flex; align-items: center; gap: 4px; }
 .cmp td.v, .v { color: var(--violation); font-weight: 600; }
 .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(760px, 1fr)); gap: 12px; padding: 0 12px 16px; }
 .card { border: 1px solid #000; }
