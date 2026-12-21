@@ -90,7 +90,7 @@ export const TYP_LABEL: Record<BodyType, string> = {
 
 export interface Geschoss { eg: number; og: number; lichte: number }
 
-export function newBody(typ: BodyType, at: P, existing: Body[], gs: Geschoss, terrain: Terrain): Body {
+export function newBody(typ: BodyType, at: P, existing: Body[], gs: Geschoss, terrain: Terrain, drehung = 0): Body {
   const n = existing.filter(b => b.typ === typ).length + 1
   const haupt = typ === 'haupt'
   const b: Body = {
@@ -98,7 +98,7 @@ export function newBody(typ: BodyType, at: P, existing: Body[], gs: Geschoss, te
     name: `${TYP_LABEL[typ]} ${n}`,
     typ, x: Math.round(at[0] * 10) / 10, y: Math.round(at[1] * 10) / 10,
     laenge: haupt ? 12 : typ === 'nebenanlage' ? 3 : 6, breite: haupt ? 10 : typ === 'nebenanlage' ? 3 : 3,
-    drehung: 0,
+    drehung,
     geschossliste: haupt
       ? [{ id: sid(), name: '', art: 'voll', hoehe: gs.eg, lichte: gs.lichte }, { id: sid(), name: '', art: 'voll', hoehe: gs.og, lichte: gs.lichte }]
       : [{ id: sid(), name: '', art: 'voll', hoehe: 2.8, lichte: 2.5 }],
@@ -216,4 +216,59 @@ export function neigungAus(b: Body, kniestock: number, firstUeberFfb: number): n
   const run = b.dach.form === 'pult' ? span : span / 2
   const h = Math.max(0.1, firstUeberFfb - kniestock)
   return Math.round((Math.atan(h / run) * 180) / Math.PI * 10) / 10
+}
+
+// ------------------------------------------------------------------ Grundstücksgrenzen zum Ausrichten
+
+export interface GrenzKante { nr: number; a: P; b: P; laenge: number; winkel: number; richtung: string; strasse: boolean }
+
+/**
+ * Kanten des eigenen Grundstücks zum Ausrichten: fast gerade aufeinanderfolgende Kanten (< 4°) zusammengefasst,
+ * nur Kanten ab 2 m. winkel = Drehung, bei der die Länge des Baukörpers parallel zur Kante liegt (0–180°).
+ */
+export function grenzKanten(site: Site | null): GrenzKante[] {
+  const ring = site?.parcel?.[0]
+  if (!ring || ring.length < 3) return []
+  let pts = [...ring]
+  if (pts.length > 1 && pts[0][0] === pts[pts.length - 1][0] && pts[0][1] === pts[pts.length - 1][1]) pts.pop()
+  if (area(pts) < 0) pts.reverse()
+  const ang = (a: P, b: P) => Math.atan2(b[1] - a[1], b[0] - a[0])
+  const diff = (x: number, y: number) => Math.abs(Math.atan2(Math.sin(x - y), Math.cos(x - y)))
+  // Start an einer echten Ecke, damit eine zusammengefasste Kante nicht über den Ringanfang läuft
+  const n = pts.length
+  const corner = (i: number) => diff(ang(pts[(i - 1 + n) % n], pts[i]), ang(pts[i], pts[(i + 1) % n])) > (4 * Math.PI) / 180
+  const s0 = pts.findIndex((_, i) => corner(i))
+  if (s0 > 0) pts = [...pts.slice(s0), ...pts.slice(0, s0)]
+  // Bögen (viele kurze Stücke, z. B. an der Straße) werden zu einer Sehne zusammengefasst
+  const segs: [P, P][] = []
+  const dist = (a: P, b: P) => Math.hypot(b[0] - a[0], b[1] - a[1])
+  let prev: [P, P] | null = null
+  for (let i = 0; i < n; i++) {
+    const a = pts[i], b = pts[(i + 1) % n]
+    const last = segs[segs.length - 1]
+    const d = prev ? diff(ang(prev[0], prev[1]), ang(a, b)) : Math.PI
+    const bogen = prev && dist(prev[0], prev[1]) < 8 && dist(a, b) < 8 && d < (25 * Math.PI) / 180
+    if (last && (d < (4 * Math.PI) / 180 || bogen)) last[1] = b
+    else segs.push([a, b])
+    prev = [a, b]
+  }
+  const out: GrenzKante[] = []
+  for (const [a, b] of segs) {
+    const L = Math.hypot(b[0] - a[0], b[1] - a[1])
+    if (L < 2) continue
+    const dx = (b[0] - a[0]) / L, dy = (b[1] - a[1]) / L, nrm: P = [dy, -dx]
+    const m: P = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]
+    const strasse = (site?.publicAreas ?? []).some(r => [1, 3].some(d => inside([m[0] + nrm[0] * d, m[1] + nrm[1] * d], r)))
+    const w = ((Math.atan2(dy, dx) * 180) / Math.PI + 360) % 180
+    const richtung = ['Ost', 'Nordost', 'Nord', 'Nordwest', 'West', 'Südwest', 'Süd', 'Südost'][Math.round(((Math.atan2(nrm[1], nrm[0]) * 180) / Math.PI + 360) / 45) % 8]
+    out.push({ nr: 0, a, b, laenge: L, winkel: Math.round(w * 10) / 10, richtung, strasse })
+  }
+  out.forEach((k, i) => (k.nr = i + 1))
+  return out
+}
+
+/** Drehung parallel zur Straße (längste Kante an einer öffentlichen Fläche), sonst null */
+export function strassenWinkel(site: Site | null): number | null {
+  const s = grenzKanten(site).filter(k => k.strasse)
+  return s.length ? s.reduce((x, k) => (k.laenge > x.laenge ? k : x)).winkel : null
 }

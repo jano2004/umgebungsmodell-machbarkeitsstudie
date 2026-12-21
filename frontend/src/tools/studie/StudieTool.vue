@@ -17,7 +17,7 @@ import RP from '../../rules/config/RP.json'
 import { type Baurecht, BESTAND_GESCHOSSHOEHE, BEZUG_LABEL, type Body, UMGEBUNG_LABEL, UMGEBUNG_RADIUS, type UmgebungsModus, type BodyType, corners, evaluate, type Hoehenbegrenzung, type HoehenBezug, hoehenBezug, type RuleConfig, wallHeightFromStoreys } from '../../rules/engine'
 import { inside, type P } from '../../rules/geometry'
 import { autoName, baseFromStoreys, KIND_LABEL, newStorey, staffelRuecksprungFuer, sortStoreys, type Storey, type StoreyKind, type StoreyMetrics } from '../../rules/storeys'
-import { buildSite, dachVorschlag, type Geschoss, grundstueckHoehen, neigungAus, mitGrundstueck, newBody, parcelCenter, streetWall as streetWall0, terrainSampler, terrainUnder, TYP_LABEL } from './site'
+import { buildSite, dachVorschlag, type Geschoss, grenzKanten, grundstueckHoehen, strassenWinkel, neigungAus, mitGrundstueck, newBody, parcelCenter, streetWall as streetWall0, terrainSampler, terrainUnder, TYP_LABEL } from './site'
 
 const CONFIGS: Record<string, RuleConfig> = { NW: NW as unknown as RuleConfig, RP: RP as unknown as RuleConfig }
 
@@ -52,6 +52,10 @@ const cfg = computed(() => project.value ? CONFIGS[project.value.bundesland] ?? 
 const ownInScene = computed(() => !!scene.value?.flurstuecke.some(f => f.eigen))
 const terrain = computed(() => scene.value ? terrainSampler(scene.value) : null)
 const site = computed(() => scene.value && project.value && terrain.value ? buildSite(scene.value, project.value, terrain.value, us.hidden) : null)
+/** Grundstücksgrenzen zum Ausrichten, nummeriert wie im 3D */
+const grenzen = computed(() => grenzKanten(site.value))
+const grenzeSel = computed(() => { const d = sel.value ? ((sel.value.drehung % 180) + 180) % 180 : null; return grenzen.value.find(k => d !== null && Math.abs(k.winkel - d) < 0.05)?.nr ?? 0 })
+function ausrichten(nr: number) { const k = grenzen.value.find(x => x.nr === nr); if (k) setB('drehung', k.winkel) }
 // Baurecht der Variante plus maximale Bebauungshöhe des Grundstücks (am Projekt, gilt für alle Varianten)
 const hoehen = computed(() => grundstueckHoehen(project.value, st.data.baurecht))
 const brEval = computed(() => mitGrundstueck(project.value, st.data.baurecht))
@@ -82,7 +86,7 @@ async function init() {
 /** Neue, leere Variante: ein Hauptgebäude in der Grundstücksmitte als Startpunkt */
 function ensureStart() {
   if (st.initialized || !scene.value || !terrain.value || st.data.koerper.length) return
-  const b = newBody('haupt', parcelCenter(scene.value), [], gs.value, terrain.value)
+  const b = newBody('haupt', parcelCenter(scene.value), [], gs.value, terrain.value, strassenWinkel(site.value) ?? 0)
   st.data.koerper.push(b); st.selected = b.id; st.initialized = true
   st.schedule()
 }
@@ -243,7 +247,7 @@ function addBody() {
   if (!scene.value || !terrain.value) return
   const s = sel.value
   const at: P = s ? [s.x + s.laenge / 2 + 6, s.y] : parcelCenter(scene.value)
-  const b = newBody(newTyp.value, at, st.data.koerper, gs.value, terrain.value)
+  const b = newBody(newTyp.value, at, st.data.koerper, gs.value, terrain.value, s ? s.drehung : strassenWinkel(site.value) ?? 0)
   st.change(d => { d.koerper.push(b) })
   st.selected = b.id
 }
@@ -379,7 +383,7 @@ const GEBIET: [Baurecht['gebietstyp'], string][] = [['regel', 'Allgemein (Wohn-,
           <StudyView v-if="scene && terrain && ownInScene" ref="view" class="v3d" :scene="scene" :hidden="us.hidden" :terrain="terrain"
                      :layers="layers" :section-line="sectionLine" :luftbild-url="luftbildUrl" @luftbild="ok => (luftbildFehler = !ok)"
                      :bodies="st.data.koerper" :selected="st.selected" :result="result" :baurecht="brEval"
-                     :draw-mode="drawMode" :draw-pts="drawPts"
+                     :draw-mode="drawMode" :draw-pts="drawPts" :grenzen="grenzen"
                      @select="id => (st.selected = id)" @dragstart="st.beginDrag()" @drag="onDrag" @dragend="st.endDrag()"
                      @point="addPoint" @finish="finishDraw" />
           <div v-else-if="scene" class="empty">
@@ -469,6 +473,14 @@ const GEBIET: [Baurecht['gebietstyp'], string][] = [['regel', 'Allgemein (Wohn-,
                 <label class="field">Länge<NumField :model-value="sel.laenge" unit="m" :min="1" @update:model-value="v => setB('laenge', v!)" /></label>
                 <label class="field">Breite<NumField :model-value="sel.breite" unit="m" :min="1" @update:model-value="v => setB('breite', v!)" /></label>
                 <label class="field">Drehung<NumField :model-value="sel.drehung" unit="°" :digits="1" @update:model-value="v => setB('drehung', ((v! % 360) + 360) % 360)" /></label>
+                <label v-if="grenzen.length" class="field">Parallel zu Grenze
+                  <span class="row">
+                    <select :value="grenzeSel" @change="ausrichten(Number(($event.target as HTMLSelectElement).value))">
+                      <option :value="0" disabled>wählen …</option>
+                      <option v-for="k in grenzen" :key="k.nr" :value="k.nr">G{{ k.nr }} · {{ num(k.laenge, 1) }} m · {{ k.richtung }}{{ k.strasse ? ' · Straße' : '' }}</option>
+                    </select>
+                    <button class="mini" style="white-space: nowrap" title="um 90° drehen (Breite statt Länge parallel)" @click="setB('drehung', (sel.drehung + 90) % 360)">↻ 90°</button>
+                  </span></label>
                 <label class="field">Lage Ost / Nord
                   <span class="row"><NumField :model-value="sel.x" @update:model-value="v => setB('x', v!)" /><NumField :model-value="sel.y" @update:model-value="v => setB('y', v!)" /></span></label>
               </div>

@@ -8,7 +8,8 @@ Rechner, ohne Login, ohne Cloud, ohne kostenpflichtige API.
 
 | Version | Stand | Mac | Windows |
 |---|---|---|---|
-| **0.11.0** (aktuell) | 21.12.2026 | [Mac herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.11.0/umgebungsmodell-machbarkeitsstudie-mac.zip) | [Windows herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.11.0/umgebungsmodell-machbarkeitsstudie-windows.zip) |
+| **0.12.0** (aktuell) | 21.12.2026 | [Mac herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.12.0/umgebungsmodell-machbarkeitsstudie-mac.zip) | [Windows herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.12.0/umgebungsmodell-machbarkeitsstudie-windows.zip) |
+| 0.11.0 | 21.12.2026 | [Mac herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.11.0/umgebungsmodell-machbarkeitsstudie-mac.zip) | [Windows herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.11.0/umgebungsmodell-machbarkeitsstudie-windows.zip) |
 | 0.10.0 | 21.12.2026 | [Mac herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.10.0/umgebungsmodell-machbarkeitsstudie-mac.zip) | [Windows herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.10.0/umgebungsmodell-machbarkeitsstudie-windows.zip) |
 | 0.9.0 | 19.12.2026 | [Mac herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.9.0/umgebungsmodell-machbarkeitsstudie-mac.zip) | [Windows herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.9.0/umgebungsmodell-machbarkeitsstudie-windows.zip) |
 | 0.8.1 | 19.12.2026 | [Mac herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.8.1/umgebungsmodell-machbarkeitsstudie-mac.zip) | [Windows herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.8.1/umgebungsmodell-machbarkeitsstudie-windows.zip) |
@@ -18,6 +19,8 @@ Rechner, ohne Login, ohne Cloud, ohne kostenpflichtige API.
 | 0.6.2 | 19.12.2026 | [Mac herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.6.2/umgebungsmodell-machbarkeitsstudie-mac.zip) | [Windows herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.6.2/umgebungsmodell-machbarkeitsstudie-windows.zip) |
 | 0.6.1 | 18.12.2026 | [Mac herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.6.1/umgebungsmodell-machbarkeitsstudie-mac.zip) | [Windows herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.6.1/umgebungsmodell-machbarkeitsstudie-windows.zip) |
 | 0.6.0 | 18.12.2026 | [ZIP (beide)](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/archive/refs/tags/v0.6.0.zip) | [ZIP (beide)](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/archive/refs/tags/v0.6.0.zip) |
+
+**Neu in 0.12.0:** Baukörper parallel zu einer Grundstücksgrenze ausrichten. Die Grenzen sind im 3D nummeriert (G1, G2, …), im Panel steht neben der Drehung die Auswahl „Parallel zu Grenze“ mit Länge, Richtung und Kennzeichen „Straße“. „↻ 90°“ legt stattdessen die Breite parallel. Neue Baukörper stehen automatisch parallel zur Straße. Bögen an der Straße werden zu einer Kante zusammengefasst.
 
 **Neu in 0.11.0:** Abstandsflächen von Bestandsgebäuden. Gebäude aus dem amtlichen 3D-Modell, die auf dem Grundstück bleiben, bekommen eigene Abstandsflächen (blau, ab Traufe). Die App meldet, wenn sich Abstandsflächen von Entwurf und Bestand überdecken, wenn eine Abstandsfläche auf dem anderen Gebäude liegt oder der Entwurf auf dem Bestand steht. Reicht der Bestand selbst über die Grenze, erscheint ein Prüfhinweis (Bestandsschutz). Der Bestand zählt mit geschätzten Geschossen in GRZ und GFZ und steht getrennt in Panel, Auswertung, CSV und PDF. Abriss wie bisher: Gebäude im Umgebungsmodell ausblenden.
 
@@ -37,6 +40,8 @@ Rechner, ohne Login, ohne Cloud, ohne kostenpflichtige API.
 
 - Baukörper ziehen: verschieben, mit gedrückter Umschalttaste nur entlang der Körperachsen.
 - Schwarze Würfel an den Wänden: Länge bzw. Breite ändern. Kugel: drehen (Umschalt: 15°-Schritte).
+- Ausrichten: im Panel „Parallel zu Grenze“ wählen (Nummern G1, G2, … stehen im 3D an den Grenzen),
+  „↻ 90°“ dreht um 90°. Neue Baukörper stehen parallel zur Straße.
 - Kegel über dem Dach: Wandhöhe ziehen. Grüner Würfel: ±0,00 heben oder senken.
 - Geschosse im Panel des Baukörpers: „+ Geschoss“, „+ Keller“, „+ Staffel“, „+ Dachgeschoss“, je Geschoss
   Rohbauhöhe und lichte Höhe. Staffelgeschoss mit Rücksprung je Wand, Dachgeschoss mit Aufbau für

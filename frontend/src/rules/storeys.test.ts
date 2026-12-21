@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import NW from './config/NW.json'
 import { type Baurecht, type Body, evaluate, type RuleConfig, type Site, type Storey } from './engine'
 import { migrateBody, staffelRuecksprungFuer, storeyName } from './storeys'
-import { dachVorschlag, neigungAus } from '../tools/studie/site'
+import { dachVorschlag, grenzKanten, neigungAus, strassenWinkel } from '../tools/studie/site'
 import { bodyProfile, sectionFrame } from '../tools/studie/section'
 
 const cfg = NW as unknown as RuleConfig
@@ -251,5 +251,24 @@ describe('Bestandsgebäude auf dem Grundstück', () => {
     expect(r.bestand[0].zu_knapp).toBe(1)
     expect(r.findings.some(f => f.status === 'nicht_geprueft' && f.text.includes('Bestandsschutz'))).toBe(true)
     expect(r.findings.some(f => f.status === 'verstoss' && f.text.includes('Bestand'))).toBe(false)
+  })
+})
+
+describe('Grundstücksgrenzen zum Ausrichten', () => {
+  // gedrehtes Grundstück 30 × 20 m (30°), Straße südlich der ersten Kante; Kante 3 mit Knick < 4° zusammengefasst
+  const r = (d: number) => (d * Math.PI) / 180
+  const rot = (p: [number, number]): [number, number] => [p[0] * Math.cos(r(30)) - p[1] * Math.sin(r(30)), p[0] * Math.sin(r(30)) + p[1] * Math.cos(r(30))]
+  const parcel = ([[0, 0], [30, 0], [30, 20], [15, 20.5], [0, 20]] as [number, number][]).map(rot)
+  const street = ([[-5, -10], [35, -10], [35, 0], [-5, 0]] as [number, number][]).map(rot)
+  const s = site({ parcel: [parcel], publicAreas: [street] })
+  it('Kanten nummeriert, Knick zusammengefasst, Straße erkannt', () => {
+    const k = grenzKanten(s)
+    expect(k).toHaveLength(4)
+    expect(k.filter(x => x.strasse).map(x => x.nr)).toEqual([k.find(x => x.strasse)!.nr])
+    expect(k.find(x => x.strasse)!.laenge).toBeCloseTo(30, 6)
+  })
+  it('Standard-Drehung parallel zur Straße: 30°', () => {
+    expect(strassenWinkel(s)).toBeCloseTo(30, 1)
+    expect(strassenWinkel(site({ parcel: [parcel], publicAreas: [] }))).toBeNull()
   })
 })

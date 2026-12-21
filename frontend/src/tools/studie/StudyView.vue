@@ -12,7 +12,7 @@ import type { Baurecht, Body, Result } from '../../rules/engine'
 import { corners, roofHeight, topBody, totalWallHeight, wallHeight } from '../../rules/engine'
 import { largestKeller, staffelOf, underDepth, vollStoreys } from '../../rules/storeys'
 import type { P } from '../../rules/geometry'
-import { bodyTriangles, type Terrain, terrainUnder } from './site'
+import { bodyTriangles, type GrenzKante, type Terrain, terrainUnder } from './site'
 
 export type DrawMode = null | 'baugrenzen' | 'baulinien' | 'sperrflaechen'
 export interface StudyLayers { af: boolean; nachbarn: boolean; flurstuecke: boolean; hoehenlinien: boolean; luftbild: boolean; schatten: boolean }
@@ -30,6 +30,7 @@ const props = withDefaults(defineProps<{
   sectionLine?: [P, P] | null
   luftbildUrl?: string | null
   readonly?: boolean
+  grenzen?: GrenzKante[]
 }>(), {
   layers: () => ({ af: true, nachbarn: true, flurstuecke: true, hoehenlinien: false, luftbild: false, schatten: false }),
   sectionLine: null, luftbildUrl: null, readonly: false,
@@ -269,6 +270,11 @@ function buildDynamic() {
     g.af.add(drapedLine([a, e, far[1], far[0]], color === COL.af ? 0x4f9a42 : color === COL.afBestand ? 0x4a78a8 : color, true))
     const mx = (far[0][0] + far[1][0]) / 2, my = (far[0][1] + far[1][1]) / 2
     addLabel(`${de(d)} m`, T(mx, my, tz(mx, my, fb) + 0.3), w.status === 'verstoss' ? 'v' : w.status === 'nicht_geprueft' ? 'p' : '')
+  }
+  // Nummern der Grundstücksgrenzen zum Ausrichten, nur mit gewähltem Körper
+  if (!props.readonly && props.selected) for (const k of props.grenzen ?? []) {
+    const mx = (k.a[0] + k.b[0]) / 2, my = (k.a[1] + k.b[1]) / 2
+    addLabel(`G${k.nr}`, T(mx, my, tz(mx, my, H()) + 0.8), 'grenze')
   }
   // Griffe am gewählten Körper
   const b = props.readonly ? null : props.bodies.find(x => x.id === props.selected)
@@ -582,5 +588,6 @@ watch(() => ({ ...props.layers }), applyLayers)
 .labels :deep(.lbl.v) { border-color: var(--violation); color: var(--violation); font-weight: 600; }
 .labels :deep(.lbl.p) { border-color: var(--check); }
 .labels :deep(.lbl.dim) { border-color: #000; }
+.labels :deep(.lbl.grenze) { border-color: #000; background: #000; color: #fff; font-weight: 600; }
 .labels :deep(.lbl.null) { border-color: var(--ok); color: var(--ok); }
 </style>
