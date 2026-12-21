@@ -16,8 +16,8 @@ import NW from '../../rules/config/NW.json'
 import RP from '../../rules/config/RP.json'
 import { type Baurecht, BEZUG_LABEL, type Body, UMGEBUNG_LABEL, UMGEBUNG_RADIUS, type UmgebungsModus, type BodyType, corners, evaluate, type Hoehenbegrenzung, type HoehenBezug, hoehenBezug, type RuleConfig, wallHeightFromStoreys } from '../../rules/engine'
 import { inside, type P } from '../../rules/geometry'
-import { autoName, KIND_LABEL, newStorey, sortStoreys, type Storey, type StoreyKind, type StoreyMetrics } from '../../rules/storeys'
-import { buildSite, type Geschoss, grundstueckHoehen, mitGrundstueck, newBody, parcelCenter, streetWall as streetWall0, terrainSampler, terrainUnder, TYP_LABEL } from './site'
+import { autoName, baseFromStoreys, KIND_LABEL, newStorey, staffelRuecksprungFuer, sortStoreys, type Storey, type StoreyKind, type StoreyMetrics } from '../../rules/storeys'
+import { buildSite, dachVorschlag, type Geschoss, grundstueckHoehen, neigungAus, mitGrundstueck, newBody, parcelCenter, streetWall as streetWall0, terrainSampler, terrainUnder, TYP_LABEL } from './site'
 
 const CONFIGS: Record<string, RuleConfig> = { NW: NW as unknown as RuleConfig, RP: RP as unknown as RuleConfig }
 
@@ -168,6 +168,65 @@ function setRueck(id: string, wall: number, v: number | null) {
     r[wall] = v; g.ruecksprung = r
   })
 }
+// ------------------------------------------------ Dach- und Staffelgeschoss als Nicht-Vollgeschoss
+const dgVorschlag = computed(() => dachVorschlag(site.value, hoehen.value.umgebung_radius ?? UMGEBUNG_RADIUS))
+const r2 = (v: number) => Math.round(v * 100) / 100
+/** Kniestock und Firsthöhe über DG-Fußboden des gewählten Körpers */
+const dgMasse = computed(() => {
+  const b = sel.value; if (!b) return null
+  const top = baseFromStoreys(b), kn = Math.max(0, (b.wandhoehe ?? top + (b.geschossliste.find(g => g.art === 'dach')?.kniestock ?? 0)) - top)
+  const firstH = kn + (selMetrics.value?.dachhoehe ?? 0)
+  return { top, kn, firstH, ffbNhn: b.nullhoehe + top }
+})
+/** Kniestock ändern, Firsthöhe bleibt, Neigung folgt */
+function setKniestock(id: string, v: number | null) {
+  if (v === null || !dgMasse.value) return
+  const firstH = Math.max(dgMasse.value.firstH, v + 0.5)
+  changeSel(b => {
+    const g = b.geschossliste.find(x => x.id === id); if (!g) return
+    const top = baseFromStoreys(b)
+    if (b.wandhoehe !== null) b.wandhoehe = r2(top + v)
+    g.kniestock = r2(Math.max(0, v))
+    if (b.dach.form !== 'flach') b.dach.neigung = neigungAus(b, v, firstH)
+  })
+}
+/** Firsthöhe über DG-Fußboden ändern, Neigung folgt */
+function setFirstHoehe(v: number | null) {
+  if (v === null || !dgMasse.value) return
+  const kn = dgMasse.value.kn
+  changeSel(b => {
+    if (b.dach.form === 'flach') b.dach.form = 'sattel'
+    b.dach.neigung = neigungAus(b, kn, Math.max(v, kn + 0.3))
+  })
+}
+/** Traufe und First aus der Nachbarbebauung übernehmen (Median), höchstens bis zur max. Bebauungshöhe */
+function dgAusNachbarn(id: string) {
+  const v = dgVorschlag.value, d = dgMasse.value; if (!v || !d) return
+  const kn = Math.min(2.5, Math.max(0, Math.round((v.traufe - d.ffbNhn) * 20) / 20))
+  const gh = selMetrics.value?.gh_max_nhn ?? null
+  const firstAbs = gh !== null ? Math.min(v.first, gh) : v.first
+  const firstH = Math.max(firstAbs - d.ffbNhn, kn + 1)
+  changeSel(b => {
+    const g = b.geschossliste.find(x => x.id === id); if (!g) return
+    const top = baseFromStoreys(b)
+    if (b.wandhoehe !== null) b.wandhoehe = r2(top + kn)
+    g.kniestock = kn
+    if (b.dach.form === 'flach') b.dach.form = 'sattel'
+    b.dach.neigung = Math.min(65, Math.max(10, neigungAus(b, kn, firstH)))
+  })
+}
+/** Staffelgeschoss: Rücksprung an der Seite mit dem größten Rücksprung so weit erhöhen, dass es kein Vollgeschoss ist */
+const staffelFix = computed(() => {
+  const b = sel.value, m = selMetrics.value?.geschosse.find(x => x.art === 'staffel')
+  const g = b?.geschossliste.find(x => x.art === 'staffel')
+  if (!b || !g || !m || m.grenze === null || !m.vollgeschoss) return null
+  const r = g.ruecksprung ?? [0, 0, 0, 0]
+  const wall = r.indexOf(Math.max(...r))
+  const v = staffelRuecksprungFuer(b, wall, m.grenze)
+  return v === null ? null : { id: g.id, wall, v }
+})
+const pct = (a: number, b: number | null) => (b ? Math.round((a / b) * 100) : 0)
+
 const canMove = (i: number, dir: -1 | 1) => { const l = sel.value?.geschossliste ?? []; return !!l[i + dir] && l[i + dir].art === l[i].art }
 const wallDir = (i: number) => selWalls.value.find(w => w.wall === i)?.richtung ?? `Wand ${i + 1}`
 const VG_TEXT = (v: boolean | null | undefined) => v === undefined ? '' : v === null ? '?' : v ? 'ja' : 'nein'
@@ -456,13 +515,38 @@ const GEBIET: [Baurecht['gebietstyp'], string][] = [['regel', 'Allgemein (Wohn-,
                     <label v-for="w in 4" :key="w" class="field">{{ wallDir(w - 1) }}
                       <NumField :model-value="g.ruecksprung?.[w - 1] ?? 0" unit="m" :min="0" @update:model-value="v => setRueck(g.id, w - 1, v)" /></label>
                   </div>
+                  <template v-for="vm in selMetrics.geschosse.filter(x => x.id === g.id && (x.art === 'staffel' || x.art === 'dach') && x.grenze !== null)" :key="'vg' + vm.id">
+                    <div class="vgbox" :class="vm.vollgeschoss ? 'v' : 'ok'">
+                      <div class="vgbar"><span class="fill" :style="{ width: Math.min(100, pct(vm.flaeche_lichte, vm.bezug) / 1.2) + '%' }" /><span class="mark" :style="{ left: (75 / 1.2) + '%' }" /></div>
+                      <strong>{{ vm.name }}: {{ vm.vollgeschoss ? 'Vollgeschoss' : 'kein Vollgeschoss' }}</strong>
+                      <span>2,30 m lichte Höhe über {{ m2(vm.flaeche_lichte, 1) }} = {{ pct(vm.flaeche_lichte, vm.bezug) }} % des Geschosses darunter ({{ m2(vm.bezug, 1) }}), Grenze 75 % = {{ m2(vm.grenze, 1) }}.</span>
+                      <template v-if="vm.art === 'staffel' && vm.vollgeschoss">
+                        <span v-if="staffelFix">Für kein Vollgeschoss: Rücksprung {{ wallDir(staffelFix.wall) }} auf {{ m(staffelFix.v) }} erhöhen
+                          <button class="mini" @click="setRueck(staffelFix.id, staffelFix.wall, staffelFix.v)">übernehmen</button></span>
+                        <span v-else>Für kein Vollgeschoss {{ m2(vm.flaeche_lichte - vm.grenze!, 1) }} weniger Fläche nötig.</span>
+                      </template>
+                      <template v-if="vm.art === 'dach'">
+                        <span v-if="vm.kniestock_max === null">Auch ohne Kniestock zu groß: Neigung verringern oder Aufbau erhöhen.</span>
+                        <span v-else-if="vm.kniestock_max >= 2.7">Bei {{ num(sel.dach.neigung, 1) }}° bleibt es mit jedem Kniestock unter der Grenze.</span>
+                        <span v-else>Kniestock höchstens {{ m(vm.kniestock_max) }} bei {{ num(sel.dach.neigung, 1) }}° (jetzt {{ m(vm.kniestock ?? 0) }}).</span>
+                      </template>
+                    </div>
+                  </template>
                   <div v-if="g.art === 'unter'" class="form form4">
                     <span class="field wide">Grundriss {{ storeyLabel(g.id) }} je Wand: + größer, − kleiner als das Haus</span>
                     <label v-for="w in 4" :key="w" class="field">{{ wallDir(w - 1) }}
                       <NumField :model-value="g.erweiterung?.[w - 1] ?? 0" unit="m" :min="-20" :max="30" @update:model-value="v => setErw(g.id, w - 1, v)" /></label>
                   </div>
-                  <div v-if="g.art === 'dach'" class="form">
+                  <div v-if="g.art === 'dach' && dgMasse" class="form">
+                    <label class="field">Kniestock<NumField :model-value="dgMasse.kn" unit="m" :min="0" :max="4" @update:model-value="v => setKniestock(g.id, v)" /></label>
+                    <label class="field">Firsthöhe über DG-Fußboden<NumField :model-value="sel.dach.form === 'flach' ? null : dgMasse.firstH" unit="m" :min="0.5" nullable placeholder="Flachdach" @update:model-value="v => setFirstHoehe(v)" /></label>
                     <label class="field">Aufbau Boden + Dach (DG)<NumField :model-value="g.aufbau ?? 0.4" unit="m" :min="0" @update:model-value="v => setStorey(g.id, 'aufbau', v!)" /></label>
+                    <div class="field"><span>Neigung (aus Kniestock und First)</span><span class="calc">{{ sel.dach.form === 'flach' ? '–' : `${num(sel.dach.neigung, 1)}°` }}</span></div>
+                    <div class="field wide">
+                      <span v-if="dgVorschlag">Nachbarn mit geneigtem Dach im Umkreis von {{ num(dgVorschlag.radius, 0) }} m ({{ dgVorschlag.n }}): Traufe {{ nhn(dgVorschlag.traufe) }}, First {{ nhn(dgVorschlag.first) }} (Median)</span>
+                      <span v-else class="muted">Keine Nachbarn mit geneigtem Dach im Umkreis gefunden.</span>
+                      <button :disabled="!dgVorschlag" title="Kniestock und First aus der Nachbarbebauung übernehmen, danach frei verschiebbar" @click="dgAusNachbarn(g.id)">Traufe und First aus Nachbarn vorschlagen</button>
+                    </div>
                   </div>
                 </template>
               </template>
@@ -700,6 +784,17 @@ const GEBIET: [Baurecht['gebietstyp'], string][] = [['regel', 'Allgemein (Wohn-,
 .gl td.btns { white-space: nowrap; text-align: right; }
 .gbtn button { white-space: nowrap; }
 .form4 { grid-template-columns: repeat(4, 1fr); }
+.vgbox { display: flex; flex-direction: column; gap: 3px; font-size: 12px; border: 1px solid var(--line); border-left: 4px solid var(--ok, #4f9a42); padding: 6px 8px; margin: 6px 0; }
+.vgbox.v { border-left-color: var(--violation); }
+.vgbox.v strong { color: var(--violation); }
+.vgbar { position: relative; height: 6px; background: #eee; }
+.vgbar .fill { position: absolute; left: 0; top: 0; bottom: 0; background: #888; }
+.vgbox.v .vgbar .fill { background: var(--violation); }
+.vgbar .mark { position: absolute; top: -3px; bottom: -3px; width: 2px; background: #000; }
+.calc { padding: 6px 0; font-size: 13px; color: var(--text); font-variant-numeric: tabular-nums; }
+div.field { display: flex; flex-direction: column; gap: 3px; font-size: 11px; color: var(--muted); }
+div.field.wide { font-size: 12px; color: var(--text); gap: 6px; }
+div.field > button { align-self: flex-start; }
 .gl button.mini { padding: 0 4px; font-size: 11px; min-width: 0; }
 .field.check { flex-direction: row; align-items: center; gap: 6px; color: var(--text); font-size: 12px; }
 .field.check input { width: auto; }

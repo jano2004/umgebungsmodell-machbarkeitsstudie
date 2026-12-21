@@ -8,7 +8,8 @@ Rechner, ohne Login, ohne Cloud, ohne kostenpflichtige API.
 
 | Version | Stand | Mac | Windows |
 |---|---|---|---|
-| **0.9.0** (aktuell) | 19.12.2026 | [Mac herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.9.0/umgebungsmodell-machbarkeitsstudie-mac.zip) | [Windows herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.9.0/umgebungsmodell-machbarkeitsstudie-windows.zip) |
+| **0.10.0** (aktuell) | 21.12.2026 | [Mac herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.10.0/umgebungsmodell-machbarkeitsstudie-mac.zip) | [Windows herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.10.0/umgebungsmodell-machbarkeitsstudie-windows.zip) |
+| 0.9.0 | 19.12.2026 | [Mac herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.9.0/umgebungsmodell-machbarkeitsstudie-mac.zip) | [Windows herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.9.0/umgebungsmodell-machbarkeitsstudie-windows.zip) |
 | 0.8.1 | 19.12.2026 | [Mac herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.8.1/umgebungsmodell-machbarkeitsstudie-mac.zip) | [Windows herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.8.1/umgebungsmodell-machbarkeitsstudie-windows.zip) |
 | 0.8.0 | 19.12.2026 | [Mac herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.8.0/umgebungsmodell-machbarkeitsstudie-mac.zip) | [Windows herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.8.0/umgebungsmodell-machbarkeitsstudie-windows.zip) |
 | 0.7.1 | 19.12.2026 | [Mac herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.7.1/umgebungsmodell-machbarkeitsstudie-mac.zip) | [Windows herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.7.1/umgebungsmodell-machbarkeitsstudie-windows.zip) |
@@ -16,6 +17,8 @@ Rechner, ohne Login, ohne Cloud, ohne kostenpflichtige API.
 | 0.6.2 | 19.12.2026 | [Mac herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.6.2/umgebungsmodell-machbarkeitsstudie-mac.zip) | [Windows herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.6.2/umgebungsmodell-machbarkeitsstudie-windows.zip) |
 | 0.6.1 | 18.12.2026 | [Mac herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.6.1/umgebungsmodell-machbarkeitsstudie-mac.zip) | [Windows herunterladen](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/releases/download/v0.6.1/umgebungsmodell-machbarkeitsstudie-windows.zip) |
 | 0.6.0 | 18.12.2026 | [ZIP (beide)](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/archive/refs/tags/v0.6.0.zip) | [ZIP (beide)](https://github.com/jano2004/umgebungsmodell-machbarkeitsstudie/archive/refs/tags/v0.6.0.zip) |
+
+**Neu in 0.10.0:** Dach- und Staffelgeschoss als Nicht-Vollgeschoss planen. Für Staffel- und Dachgeschoss zeigt die App, wie viel Fläche 2,30 m lichte Höhe hat, im Verhältnis zum Geschoss darunter, mit der Grenze 3/4 nach § 2 Abs. 6 BauO NRW. Wird es ein Vollgeschoss, schlägt sie beim Staffelgeschoss den nötigen Rücksprung vor (je Seite, mit einem Klick übernehmen) und nennt beim Dachgeschoss den größten Kniestock. Das Dachgeschoss hat jetzt einen Kniestock und eine Firsthöhe, die Neigung rechnet die App daraus. Traufe und First lassen sich aus der Nachbarbebauung im Umkreis vorschlagen (Median der Häuser mit geneigtem Dach) und danach frei verschieben.
 
 **Neu in 0.9.0:** Maximale Bebauungshöhe je Grundstück. Gebäudehöhe (höchster Punkt) und Wandhöhe höchstens, wahlweise in m ü. NHN, über einem Bezugspunkt oder über dem Gelände. Die Werte gelten für alle Varianten und alle Baukörper. Die App zeigt die Grenze als rote Fläche in 3D und als Linie in Schnitt und Ansicht, meldet Überschreitungen als Verstoß und zeigt, wie viel Luft nach oben bleibt. Auch in Auswertung, CSV und PDF. Ohne Bebauungsplan-Wert vergleicht die App mit dem höchsten Nachbarhaus im Umkreis von 50 m (Einfügen nach § 34 BauGB) und zeigt die Grenze in Orange, sobald der Entwurf höher ist.
 
@@ -35,6 +38,10 @@ Rechner, ohne Login, ohne Cloud, ohne kostenpflichtige API.
 - Geschosse im Panel des Baukörpers: „+ Geschoss“, „+ Keller“, „+ Staffel“, „+ Dachgeschoss“, je Geschoss
   Rohbauhöhe und lichte Höhe. Staffelgeschoss mit Rücksprung je Wand, Dachgeschoss mit Aufbau für
   Boden und Dach. Die Wandhöhe ergibt sich aus den Geschossen.
+- Staffel- und Dachgeschoss: Der Balken unter der Geschossliste zeigt den Anteil der Fläche mit 2,30 m lichter
+  Höhe am Geschoss darunter (Strich = 3/4). Beim Staffelgeschoss „übernehmen“ setzt den nötigen Rücksprung.
+  Dachgeschoss: Kniestock und Firsthöhe über DG-Fußboden eingeben, die Neigung ergibt sich. „Traufe und First
+  aus Nachbarn vorschlagen“ nimmt den Median der Nachbarhäuser mit geneigtem Dach im Umkreis.
 - Keller: Grundriss je Wand größer (+) oder kleiner (−) als das Haus. Angezeigt werden Keller/oberirdisch
   (Deckenoberkante über Gelände), freiliegende Kellerwände je Seite und die Unterbauung (GRZ II).
 - Rückgängig/Wiederholen: Strg/⌘ + Z, Strg/⌘ + Umschalt + Z. Entf löscht den gewählten Körper.

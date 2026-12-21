@@ -189,3 +189,22 @@ export function grundstueckHoehen(p: Project | null, br: Baurecht): Hoehenbegren
 export function mitGrundstueck(p: Project | null, br: Baurecht): Baurecht {
   return { ...br, hoehen: grundstueckHoehen(p, br) }
 }
+
+/**
+ * Vorschlag für Traufe und First eines Dachgeschosses aus der Nachbarbebauung:
+ * Häuser mit geneigtem Dach im Umkreis, Median von Traufe und First (m ü. NHN).
+ */
+export function dachVorschlag(site: Site | null, radius = 50): { traufe: number; first: number; n: number; radius: number } | null {
+  const l = (site?.umgebung ?? []).filter(h => h.abstand <= radius && h.first > h.traufe + 0.5)
+  if (!l.length) return null
+  const med = (v: number[]) => { const a = [...v].sort((x, y) => x - y), m = a.length >> 1; return a.length % 2 ? a[m] : (a[m - 1] + a[m]) / 2 }
+  return { traufe: med(l.map(h => h.traufe)), first: med(l.map(h => h.first)), n: l.length, radius }
+}
+
+/** Dachneigung aus Kniestock und Firsthöhe über dem DG-Fußboden (Grad) */
+export function neigungAus(b: Body, kniestock: number, firstUeberFfb: number): number {
+  const span = b.dach.first === 'laengs' ? b.breite : b.laenge
+  const run = b.dach.form === 'pult' ? span : span / 2
+  const h = Math.max(0.1, firstUeberFfb - kniestock)
+  return Math.round((Math.atan(h / run) * 180) / Math.PI * 10) / 10
+}

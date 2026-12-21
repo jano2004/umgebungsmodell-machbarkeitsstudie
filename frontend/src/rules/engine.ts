@@ -6,7 +6,7 @@ import {
   add, convexIntersectionArea, cross, distToSeg, dot, inside, insideAny, len, mul, norm, open, type P,
   polygonInside, polygonsIntersect, rayHit, type Ring, sub,
 } from './geometry'
-import { baseFromStoreys, kellerRect, largestKeller, rectCorners, setback, staffelOf, staffelRect, type Storey, type StoreyMetrics, storeyMetrics, storeysOf } from './storeys'
+import { baseFromStoreys, kellerRect, kniestockOf, largestKeller, rectCorners, setback, staffelOf, staffelRect, type Storey, type StoreyMetrics, storeyMetrics, storeysOf } from './storeys'
 export type { Storey, StoreyKind, StoreyMetrics } from './storeys'
 
 // ------------------------------------------------------------------ Typen
@@ -156,7 +156,7 @@ export interface Result {
 const r2 = (x: number) => Math.round(x * 100) / 100
 const fmt = (x: number, d = 2) => x.toLocaleString('de-DE', { minimumFractionDigits: d, maximumFractionDigits: d })
 
-export function wallHeightFromStoreys(b: Body): number { return baseFromStoreys(b) }
+export function wallHeightFromStoreys(b: Body): number { return baseFromStoreys(b) + kniestockOf(b) }
 /** Wandhöhe des ganzen Grundrisses über ±0,00 (ohne Staffelgeschoss) */
 export function wallHeight(b: Body): number { return b.wandhoehe ?? wallHeightFromStoreys(b) }
 /** Höhe der obersten Wand über ±0,00 (mit Staffelgeschoss) */

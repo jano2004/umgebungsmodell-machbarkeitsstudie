@@ -185,8 +185,9 @@ const paths = computed(() => {
       list.forEach((g, i) => {
         const nm = storeyName(list, i)
         if (g.art === 'dach') {
-          const dh = roofHeight(b)
-          if (dh > 0.3) floors.push({ y: Y(base), lichte: null, label: `${nm} OK FFB ${kote(base - zb)}`, ly: Y(base + Math.min(1.2, dh / 3)), x0: X(p.s0), x1: X(p.s1), line: false })
+          // DG-Fußboden auf der Decke des obersten Vollgeschosses; darüber Kniestock und Dach
+          const dh = roofHeight(b), kn = base - z
+          if (dh > 0.3) floors.push({ y: Y(z), lichte: null, label: `${nm} OK FFB ${kote(z - zb)}${kn > 0.05 ? ` · Kniestock ${de(kn)}` : ''}`, ly: Y(z + Math.min(1.2, (dh + kn) / 3)), x0: X(p.s0), x1: X(p.s1), line: kn > 0.05 })
           return
         }
         const fz = g.art === 'staffel' ? base : z

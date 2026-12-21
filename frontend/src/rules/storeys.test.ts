@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import NW from './config/NW.json'
 import { type Baurecht, type Body, evaluate, type RuleConfig, type Site, type Storey } from './engine'
-import { migrateBody, storeyName } from './storeys'
+import { migrateBody, staffelRuecksprungFuer, storeyName } from './storeys'
+import { dachVorschlag, neigungAus } from '../tools/studie/site'
 import { bodyProfile, sectionFrame } from '../tools/studie/section'
 
 const cfg = NW as unknown as RuleConfig
@@ -169,5 +170,57 @@ describe('Kellergeschoss', () => {
     const parcel: [number, number][] = [[-20, -7], [20, -7], [20, 20], [-20, 20]]
     const r = evaluate([body([K({ erweiterung: [3, 0, 0, 0] }), V('a')])], site({ parcel: [parcel] }), baurecht(), cfg)
     expect(r.findings.some(f => f.status === 'verstoss' && f.text.startsWith('Keller von'))).toBe(true)
+  })
+})
+
+describe('Dachgeschoss mit Kniestock', () => {
+  const DGk = (kniestock: number): Storey => ({ ...DG(), kniestock })
+  const mk = (kn: number, neigung = 45) => evaluate([body([V('a'), V('b'), DGk(kn)], { dach: { form: 'sattel', neigung, first: 'laengs' } })],
+    site(), baurecht(), cfg).bodies[0]
+  it('Kniestock hebt die Wandhöhe an, DG-Fußboden bleibt auf der Decke des 1. OG', () => {
+    const m = mk(1)
+    expect(m.wandhoehe).toBeCloseTo(7, 6)
+    expect(m.geschosse[2].ffb).toBeCloseTo(6, 6)
+    expect(m.geschosse[2].kniestock).toBeCloseTo(1, 6)
+  })
+  it('45°, Kniestock 1 m: 2,30 m ab 1,7 m von der Traufe, 6,6 m × 12 m = 79,2 m² ≤ 90 m²', () => {
+    const g = mk(1).geschosse[2]
+    expect(g.flaeche_lichte).toBeCloseTo(79.2, 6)
+    expect(g.bezug).toBeCloseTo(120, 6)
+    expect(g.grenze).toBeCloseTo(90, 6)
+    expect(g.vollgeschoss).toBe(false)
+    expect(g.rechenweg.join(' ')).toContain('Kniestock 1,00 m')
+  })
+  it('höchster Kniestock bei 45°: 2,30 + 0,40 − 1,25 = 1,45 m', () => {
+    const g = mk(0).geschosse[2]
+    expect(g.kniestock_max).toBeCloseTo(1.45, 2)
+    expect(mk(1.5).geschosse[2].vollgeschoss).toBe(true)
+    expect(mk(1.4).geschosse[2].vollgeschoss).toBe(false)
+  })
+})
+
+describe('Staffelgeschoss: Rücksprung bis kein Vollgeschoss', () => {
+  it('12 × 10 m, Grenze 90 m²: Süd-Rücksprung 2,5 m nötig', () => {
+    const b = body([V('a'), V('b'), SG([1.5, 0, 0, 0])])
+    expect(staffelRuecksprungFuer(b, 0, 90)).toBeCloseTo(2.5, 2)
+    expect(staffelRuecksprungFuer(b, 1, 90)).toBeCloseTo(1.42, 2)   // Ost: 10,58 × 8,5 ≤ 90
+    const m = evaluate([b], site(), baurecht(), cfg).bodies[0].geschosse[2]
+    expect(m.bezug).toBeCloseTo(120, 6)
+    expect(m.grenze).toBeCloseTo(90, 6)
+  })
+  it('schon genug Rücksprung: bleibt unverändert', () => {
+    expect(staffelRuecksprungFuer(body([V('a'), SG([3, 0, 0, 0])]), 0, 90)).toBe(3)
+  })
+})
+
+describe('Dach aus Nachbarhäusern', () => {
+  const h = (id: string, traufe: number, first: number, abstand: number) => ({ id, traufe, first, abstand })
+  const s = site({ umgebung: [h('a', 106, 110, 10), h('b', 107, 111, 20), h('c', 105, 109, 30), h('d', 108, 108.2, 15), h('e', 120, 125, 80)] })
+  it('Median der Häuser mit geneigtem Dach im Umkreis, Flachdach und ferne Häuser zählen nicht', () => {
+    expect(dachVorschlag(s, 50)).toEqual({ traufe: 106, first: 110, n: 3, radius: 50 })
+    expect(dachVorschlag(site(), 50)).toBeNull()
+  })
+  it('Neigung aus Kniestock und First: 10 m breit, Kniestock 1 m, First 6 m → 45°', () => {
+    expect(neigungAus(body([], { dach: { form: 'sattel', neigung: 0, first: 'laengs' } }), 1, 6)).toBeCloseTo(45, 1)
   })
 })

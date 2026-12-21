@@ -13,6 +13,7 @@ export interface Storey {
   lichte: number                 // lichte Höhe; Dachgeschoss: aus dem Dach berechnet
   ruecksprung?: [number, number, number, number]  // nur Staffelgeschoss, je Wand 1–4 (Wand i wie corners)
   aufbau?: number                // nur Dachgeschoss: Fußboden- und Dachaufbau, von der Rohdachfläche abgezogen
+  kniestock?: number             // nur Dachgeschoss: Wandhöhe über OK Rohdecke des Geschosses darunter bis zum Dachansatz
   erweiterung?: [number, number, number, number]  // nur Untergeschoss: Grundriss je Wand größer (+) oder kleiner (−) als das Haus
 }
 
@@ -70,6 +71,8 @@ export const dachgeschossOf = (b: Body): Storey | null => storeysOf(b).find(s =>
 
 /** Höhe der Außenwände des ganzen Grundrisses über ±0,00 aus den Vollgeschossen */
 export const baseFromStoreys = (b: Body) => vollStoreys(b).reduce((s, x) => s + x.hoehe, 0)
+/** Kniestock des Dachgeschosses aus der Geschossliste (0 ohne Dachgeschoss) */
+export const kniestockOf = (b: Body) => Math.max(0, dachgeschossOf(b)?.kniestock ?? 0)
 /** Tiefe der Untergeschosse unter ±0,00 */
 export const underDepth = (b: Body) => unterStoreys(b).reduce((s, x) => s + x.hoehe, 0)
 
@@ -114,11 +117,11 @@ export const setback = (b: Body, i: number) => Math.max(0, staffelOf(b)?.ruecksp
 // ------------------------------------------------------------------ Dachraum
 
 /** Fläche des Dachgeschosses, auf der die lichte Höhe mindestens k erreicht (Rohdach minus Aufbau). */
-export function roofAreaAbove(form: Body['dach']['form'], neigung: number, first: Body['dach']['first'], r: Rect, k: number, aufbau: number): number {
+export function roofAreaAbove(form: Body['dach']['form'], neigung: number, first: Body['dach']['first'], r: Rect, k: number, aufbau: number, kniestock = 0): number {
   const t = Math.tan((neigung * Math.PI) / 180)
   if (form === 'flach' || t <= 0) return 0
   const span = first === 'laengs' ? r.breite : r.laenge, run = first === 'laengs' ? r.laenge : r.breite
-  const need = (k + aufbau) / t   // waagerechter Abstand von der Traufe, ab dem k erreicht ist
+  const need = Math.max(0, (k + aufbau - kniestock) / t)   // waagerechter Abstand von der Traufe, ab dem k erreicht ist
   switch (form) {
     case 'sattel': return Math.max(0, span - 2 * need) * run
     case 'pult': return Math.max(0, span - need) * run
@@ -127,12 +130,12 @@ export function roofAreaAbove(form: Body['dach']['form'], neigung: number, first
   return 0
 }
 /** Größte lichte Höhe im Dachgeschoss */
-export function roofMaxClear(form: Body['dach']['form'], neigung: number, first: Body['dach']['first'], r: Rect, aufbau: number): number {
+export function roofMaxClear(form: Body['dach']['form'], neigung: number, first: Body['dach']['first'], r: Rect, aufbau: number, kniestock = 0): number {
   const t = Math.tan((neigung * Math.PI) / 180)
   const span = first === 'laengs' ? r.breite : r.laenge
   if (form === 'flach') return 0
   const h = form === 'pult' ? span * t : (Math.min(span, form === 'walm' ? Math.min(r.laenge, r.breite) : span) / 2) * t
-  return Math.max(0, h - aufbau)
+  return Math.max(0, h + kniestock - aufbau)
 }
 
 // ------------------------------------------------------------------ Geschosse mit Höhen, Flächen, Vollgeschoss
@@ -144,6 +147,10 @@ export interface StoreyMetrics {
   lichte: number           // lichte Höhe (DG: größte)
   flaeche: number          // Brutto-Grundfläche des Geschosses
   flaeche_lichte: number   // Fläche mit lichter Höhe ≥ Mindestmaß
+  bezug: number | null     // Staffel/DG: Grundfläche des Geschosses darunter
+  grenze: number | null    // Staffel/DG: höchste Fläche mit Mindesthöhe, damit es kein Vollgeschoss ist
+  kniestock: number | null       // DG: wirksamer Kniestock
+  kniestock_max: number | null   // DG: größter Kniestock bei dieser Neigung, damit es kein Vollgeschoss ist
   vollgeschoss: boolean | null   // null = nicht geprüft
   keller: boolean | null         // nur Untergeschoss: Kellergeschoss nach Landesrecht (null = nicht geprüft)
   ueber_gelaende: number | null  // nur Untergeschoss: Deckenoberkante über mittlerem Gelände
@@ -170,7 +177,9 @@ export function storeyMetrics(b: Body, base: number, cfg: RuleConfig, terrainMea
     const s = list[i], name = storeyName(list, i), rech: string[] = []
     let flaeche = footprint, fl = 0, voll: boolean | null = null, hoehe = s.hoehe, lichte = s.lichte
     let keller: boolean | null = null, ueberG: number | null = null
-    const ffb = s.art === 'dach' || s.art === 'staffel' ? base : z
+    let bezug: number | null = null, grenzeF: number | null = null, knie: number | null = null, knieMax: number | null = null
+    // DG-Fußboden auf der Decke des obersten Vollgeschosses, Staffel auf der Oberkante der Wände
+    const ffb = s.art === 'staffel' ? base : z
     if (s.art === 'unter' || s.art === 'voll') {
       if (s.art === 'unter') { const kr = kellerRect(b, s); flaeche = kr.laenge * kr.breite }
       fl = s.lichte + 1e-9 >= lmin ? flaeche : 0
@@ -204,6 +213,7 @@ export function storeyMetrics(b: Body, base: number, cfg: RuleConfig, terrainMea
       else if (below <= 0) { voll = null; rech.push('Kein Geschoss darunter: nicht geprüft.') }
       else {
         const grenze = vg.anteil * below
+        bezug = below; grenzeF = grenze
         voll = fl > grenze + 1e-9
         rech.push(`Fläche mit lichter Höhe ≥ ${fm(lmin)} m: ${fm(fl)} m² ${voll ? '>' : '≤'} ${vg.anteil_text} × ${fm(below)} m² = ${fm(grenze)} m² (${vg.paragraf}): ${voll ? 'Vollgeschoss' : 'kein Vollgeschoss'}`)
       }
@@ -211,23 +221,52 @@ export function storeyMetrics(b: Body, base: number, cfg: RuleConfig, terrainMea
       // Dachgeschoss im Dachraum über dem obersten Geschoss mit Wänden
       const r: Rect = staffelRect(b) ?? { x: b.x, y: b.y, laenge: b.laenge, breite: b.breite }
       const auf = s.aufbau ?? DG_AUFBAU
+      // wirksamer Kniestock: Wandhöhe über der Decke des obersten Vollgeschosses (auch bei fest eingegebener Wandhöhe)
+      const kn = Math.max(0, base - z)
+      knie = kn
       flaeche = r.laenge * r.breite
-      hoehe = roofMaxClear(b.dach.form, b.dach.neigung, b.dach.first, r, 0)
-      lichte = roofMaxClear(b.dach.form, b.dach.neigung, b.dach.first, r, auf)
-      fl = roofAreaAbove(b.dach.form, b.dach.neigung, b.dach.first, r, lmin, auf)
+      hoehe = roofMaxClear(b.dach.form, b.dach.neigung, b.dach.first, r, 0, kn)
+      lichte = roofMaxClear(b.dach.form, b.dach.neigung, b.dach.first, r, auf, kn)
+      fl = roofAreaAbove(b.dach.form, b.dach.neigung, b.dach.first, r, lmin, auf, kn)
       if (b.dach.form === 'flach') { voll = false; rech.push('Flachdach: kein Dachraum, Dachgeschoss ohne Fläche.') }
       else if (!vg) { voll = null; rech.push('Regel für Vollgeschosse nicht hinterlegt: nicht geprüft.') }
       else if (below <= 0) { voll = null; rech.push('Kein Geschoss darunter: nicht geprüft.') }
       else {
         const grenze = vg.anteil * below
+        bezug = below; grenzeF = grenze
+        knieMax = maxKniestock(b.dach.form, b.dach.neigung, b.dach.first, r, lmin, auf, grenze)
         voll = fl > grenze + 1e-9
-        rech.push(`Dach ${fm(b.dach.neigung, 1)}°, Aufbau ${fm(auf)} m: Fläche mit lichter Höhe ≥ ${fm(lmin)} m = ${fm(fl)} m² ${voll ? '>' : '≤'} ${vg.anteil_text} × ${fm(below)} m² = ${fm(grenze)} m² (${vg.paragraf}): ${voll ? 'Vollgeschoss' : 'kein Vollgeschoss'}`)
+        rech.push(`Dach ${fm(b.dach.neigung, 1)}°, Kniestock ${fm(kn)} m, Aufbau ${fm(auf)} m: Fläche mit lichter Höhe ≥ ${fm(lmin)} m = ${fm(fl)} m² ${voll ? '>' : '≤'} ${vg.anteil_text} × ${fm(below)} m² = ${fm(grenze)} m² (${vg.paragraf}): ${voll ? 'Vollgeschoss' : 'kein Vollgeschoss'}`)
       }
     }
     if (s.art !== 'unter' || voll) below = flaeche
-    out.push({ id: s.id, name, art: s.art, ffb, hoehe, lichte, flaeche, flaeche_lichte: fl, vollgeschoss: voll, keller, ueber_gelaende: ueberG, rechenweg: rech })
+    out.push({ id: s.id, name, art: s.art, ffb, hoehe, lichte, flaeche, flaeche_lichte: fl, bezug, grenze: grenzeF, kniestock: knie, kniestock_max: knieMax,
+      vollgeschoss: voll, keller, ueber_gelaende: ueberG, rechenweg: rech })
   }
   return out
+}
+
+/** Größter Kniestock, bei dem die Fläche mit Mindesthöhe die Grenze nicht überschreitet (null = auch bei 0 m zu groß) */
+export function maxKniestock(form: Body['dach']['form'], neigung: number, first: Body['dach']['first'], r: Rect, lmin: number, aufbau: number, grenze: number): number | null {
+  const f = (k: number) => roofAreaAbove(form, neigung, first, r, lmin, aufbau, k)
+  if (f(0) > grenze + 1e-9) return null
+  let lo = 0, hi = lmin + aufbau + 0.001
+  if (f(hi) <= grenze + 1e-9) return hi   // auch mit Kniestock in voller Höhe noch kein Vollgeschoss
+  for (let i = 0; i < 40; i++) { const m = (lo + hi) / 2; if (f(m) > grenze + 1e-9) hi = m; else lo = m }
+  return Math.floor(lo * 100) / 100
+}
+
+/** Rücksprung an einer Seite, ab dem das Staffelgeschoss höchstens `grenze` m² hat (null = nicht erreichbar) */
+export function staffelRuecksprungFuer(b: Body, wall: number, grenze: number): number | null {
+  const st = staffelOf(b); if (!st) return null
+  const r0 = [...(st.ruecksprung ?? [0, 0, 0, 0])] as [number, number, number, number]
+  const area = (v: number) => { const r = [...r0] as typeof r0; r[wall] = v; const q = insetRect(b, r); return q.laenge * q.breite }
+  if (area(r0[wall]) <= grenze + 1e-9) return r0[wall]
+  const dim = wall % 2 === 0 ? b.breite : b.laenge
+  let lo = r0[wall], hi = dim
+  if (area(hi - 0.01) > grenze + 1e-9) return null
+  for (let i = 0; i < 40; i++) { const m = (lo + hi) / 2; if (area(m) > grenze + 1e-9) lo = m; else hi = m }
+  return Math.ceil(hi * 100) / 100
 }
 
 /** Neues Geschoss einer Art, mit Vorgaben */
